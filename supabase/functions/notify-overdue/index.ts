@@ -11,6 +11,26 @@
 import { serve } from "https://deno.land/std@0.208.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+// One overdue patient as sent to the staff notice.
+type OverdueEntry = {
+  patient_name: string;
+  patient_id: string;
+  status: string;
+  staff: string;
+  overdue_days: number;
+  next_date: string;
+};
+
+// One row of notification_log.
+type NotificationLogEntry = {
+  patient_id: string;
+  notification_type: string;
+  channel: string;
+  content: string;
+  success: boolean;
+  notified_date: string;
+};
+
 serve(async (req) => {
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
@@ -52,9 +72,9 @@ serve(async (req) => {
     const notifiedSet = new Set((alreadyNotified || []).map(n => `${n.patient_id}:${n.notification_type}`));
 
     // Build lists of patients to notify
-    const reminders: any[] = [];
-    const escalations: any[] = [];
-    const logEntries: any[] = [];
+    const reminders: OverdueEntry[] = [];
+    const escalations: OverdueEntry[] = [];
+    const logEntries: NotificationLogEntry[] = [];
     const results = { notified: 0, escalated: 0, skipped: 0 };
 
     for (const patient of overduePatients) {
@@ -141,7 +161,9 @@ serve(async (req) => {
   } catch (err) {
     console.error('Notify overdue error:', err);
     return new Response(
-      JSON.stringify({ error: err.message || 'Internal server error' }),
+      JSON.stringify({
+        error: (err as { message?: string }).message || 'Internal server error',
+      }),
       { status: 500, headers: { 'Content-Type': 'application/json' } },
     );
   }
