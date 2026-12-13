@@ -13,8 +13,10 @@ export async function callGemini(
   prompt: string,
   options: CallGeminiOptions & { parseJson: false },
 ): Promise<string>;
-// JSON answer. T names the shape the prompt asks for; the answer is parsed but
-// not checked against it, so callers must not rely on T beyond what they clip.
+// Any other call: JSON.parse'd when `parseJson` is true or responseMimeType is
+// "application/json", otherwise text. T names the shape the caller's prompt asks
+// for. It is not checked here, so callers must not rely on it beyond what they
+// clip or test themselves.
 export async function callGemini<T = unknown>(
   apiKey: string,
   prompt: string,
