@@ -3,6 +3,7 @@
  * could not be sent. Wires the shared intake (site-form-fallback.ts) to the
  * database, the talk log, the staff notice and the LINE reply.
  */
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { normalizeEventId } from "../_shared/line-followup.ts";
 import {
   isOverIdentifiedLimit,
@@ -12,11 +13,12 @@ import { intakeMedicineFallback } from "../_shared/site-form-fallback.ts";
 import { replyLineMessages } from "./line-reply.ts";
 import { postStaffNotice } from "./staff-notice.ts";
 import { appendLineMessageToLog, FORM_FALLBACK_KIND } from "./talk-log.ts";
+import type { LineWebhookEvent } from "./types.ts";
 
 export async function handleMedicineFallback(
-  supabase: any,
+  supabase: SupabaseClient,
   channelAccessToken: string,
-  event: any,
+  event: LineWebhookEvent,
   userId: string,
   text: string,
 ): Promise<void> {
@@ -48,7 +50,7 @@ export async function handleMedicineFallback(
     text,
     // The message id identifies the same message when the event id is missing.
     normalizeEventId(event.webhookEventId) ??
-      (/^\d{1,40}$/.test(String(event.message?.id ?? "")) ? `message:${event.message.id}` : null),
+      (/^\d{1,40}$/.test(String(event.message?.id ?? "")) ? `message:${event.message!.id}` : null),
     receivedAt,
     {
       insertSubmission: (row) => supabase.from("site_form_submissions").insert(row),

@@ -2,9 +2,21 @@
  * Staff notices sent through the GAS webhook.
  */
 import { generateHmacSignature } from "../_shared/auth-utils.ts";
+import type { ParsedPhoneIntake } from "./parsed-intake.ts";
+
+// The parsed e-mail plus what the handler adds to it before notifying.
+export type NoticeIntake = ParsedPhoneIntake & {
+  patient_id?: string;
+  name_kana?: string;
+  matched_clinic_id?: string | null;
+};
 
 // ── Helper: GAS webhook notification ──
-export async function notifyStaff(type: string, parsed: any, rawBody: string) {
+export async function notifyStaff(
+  type: string,
+  parsed: NoticeIntake | null,
+  rawBody: string,
+) {
   const GAS_WEBHOOK_URL = Deno.env.get("GAS_NOTIFY_WEBHOOK_URL");
   const webhookSecret = Deno.env.get("GAS_WEBHOOK_SECRET");
   if (!GAS_WEBHOOK_URL) {
@@ -13,7 +25,7 @@ export async function notifyStaff(type: string, parsed: any, rawBody: string) {
   }
 
   try {
-    const payload: any = { source: "phone-service", type };
+    const payload: Record<string, string> = { source: "phone-service", type };
 
     if (type === "new_patient" && parsed) {
       payload.name = parsed.patient_name || "";

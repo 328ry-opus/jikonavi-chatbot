@@ -1,12 +1,14 @@
 /**
  * Records an existing inquiry on the clinic's activity log.
  */
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { ParsedPhoneIntake } from "./parsed-intake.ts";
 
 // ── Helper: record existing inquiry in clinic activity_log (returns success) ──
 export async function insertClinicActivityLog(
-  supabase: any,
+  supabase: SupabaseClient,
   clinicId: string,
-  parsed: any,
+  parsed: ParsedPhoneIntake,
 ): Promise<boolean> {
   const description = [
     "【電話代行】既存問い合わせ",

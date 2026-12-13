@@ -1,27 +1,24 @@
 /**
  * The per-user talk log (line_message_log.messages).
  */
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { TalkLogMessage } from "./types.ts";
 
 // Marks a pasted site-form application inside line_message_log.messages.
 export const FORM_FALLBACK_KIND = "form_fallback";
 
 export function isFallbackOnlyLog(messages: unknown): boolean {
   return Array.isArray(messages) && messages.length > 0 &&
-    messages.every((m: any) => m?.kind === FORM_FALLBACK_KIND);
+    messages.every((m: { kind?: unknown } | null | undefined) =>
+      m?.kind === FORM_FALLBACK_KIND
+    );
 }
 
 export async function appendLineMessageToLog(
-  supabase: any,
+  supabase: SupabaseClient,
   logId: string,
-  lineMessage: {
-    text: string;
-    timestamp: number;
-    role: string;
-    event_id?: string;
-    patient_id?: string;
-    kind?: string;
-  },
-): Promise<any | null> {
+  lineMessage: TalkLogMessage,
+): Promise<{ messages?: unknown } | null> {
   const { data, error } = await supabase.rpc("append_to_array_column", {
     p_table_name: "line_message_log",
     p_row_id: logId,

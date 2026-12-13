@@ -1,15 +1,16 @@
 /**
  * phone_service_log: one row per e-mail, keyed by its message id.
  */
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 // ── Helper: log to phone_service_log (upsert to update claimed row) ──
 export async function logEntry(
-  supabase: any,
+  supabase: SupabaseClient,
   messageId: string,
   patientId: string | null,
   status: string,
   rawBody: string,
-  parsedData: any,
+  parsedData: Record<string, unknown> | null,
   errorMessage: string | null,
 ) {
   try {

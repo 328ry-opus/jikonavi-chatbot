@@ -2,9 +2,13 @@
  * Staff notices sent through the GAS webhook.
  */
 import { generateHmacSignature } from "../_shared/auth-utils.ts";
+import type { ExtractedPatientInfo } from "./types.ts";
 
 // ── Notify staff via GAS webhook ──
-export async function notifyStaff(info: any, patientId: string) {
+export async function notifyStaff(
+  info: ExtractedPatientInfo,
+  patientId: string,
+) {
   await postStaffNotice({
     source: "line",
     type: "new_patient",

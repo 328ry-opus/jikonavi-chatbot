@@ -26,6 +26,7 @@ import {
   FORM_FALLBACK_KIND,
   isFallbackOnlyLog,
 } from "./talk-log.ts";
+import type { LineWebhookPayload, TalkLogMessage } from "./types.ts";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -104,7 +105,7 @@ serve(async (req) => {
       });
     }
 
-    const payload = JSON.parse(body);
+    const payload = JSON.parse(body) as LineWebhookPayload;
     const events = payload.events || [];
 
     if (events.length === 0) {
@@ -256,9 +257,9 @@ serve(async (req) => {
           pepper: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
         });
         if (apiKey && !overAiLimit) {
-          const allText = messages.filter((m: any) =>
+          const allText = messages.filter((m: TalkLogMessage) =>
             m.role === "user" && m.kind !== FORM_FALLBACK_KIND
-          ).map((m: any) => m.text).join("\n");
+          ).map((m: TalkLogMessage) => m.text).join("\n");
           const result = await tryExtractPatientInfo(apiKey, allText);
 
           if (

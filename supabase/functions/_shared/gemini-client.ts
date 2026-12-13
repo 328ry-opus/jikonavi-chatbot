@@ -7,11 +7,24 @@ export type CallGeminiOptions = {
   parseJson?: boolean;
 };
 
+// Text answer: `parseJson: false` returns Gemini's text as it is.
+export async function callGemini(
+  apiKey: string,
+  prompt: string,
+  options: CallGeminiOptions & { parseJson: false },
+): Promise<string>;
+// JSON answer. T names the shape the prompt asks for; the answer is parsed but
+// not checked against it, so callers must not rely on T beyond what they clip.
+export async function callGemini<T = unknown>(
+  apiKey: string,
+  prompt: string,
+  options?: CallGeminiOptions,
+): Promise<T>;
 export async function callGemini(
   apiKey: string,
   prompt: string,
   options: CallGeminiOptions = {},
-): Promise<any> {
+): Promise<unknown> {
   const {
     model = "gemini-2.5-flash",
     temperature = 0,

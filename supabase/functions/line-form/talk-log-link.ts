@@ -1,7 +1,7 @@
 /**
  * Links the LINE user's talk log (line_message_log) to the new patient.
  */
-import { type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 export async function linkLineMessageLog(
   supabase: SupabaseClient,

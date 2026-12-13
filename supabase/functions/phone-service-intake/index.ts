@@ -5,8 +5,10 @@
  */
 import { serve } from "https://deno.land/std@0.208.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 import { timingSafeEqual } from "../_shared/auth-utils.ts";
+import type { DuplicatePatient } from "../_shared/crm-types.ts";
 import { parseAccidentDate, parseReceivedAt } from "../_shared/date-utils.ts";
 import { callGemini } from "../_shared/gemini-client.ts";
 import { cleanPatientName, resolveNameKana } from "../_shared/name-utils.ts";
@@ -18,6 +20,7 @@ import {
   buildParsePrompt,
   buildPatientNotes,
   clipParsedFields,
+  type ParsedPhoneIntake,
 } from "./parsed-intake.ts";
 import { notifyStaff } from "./staff-notice.ts";
 
@@ -40,7 +43,7 @@ serve(async (req) => {
   }
 
   const headers = { ...CORS_HEADERS, "Content-Type": "application/json" };
-  let supabase: any = null;
+  let supabase: SupabaseClient | null = null;
   let claimedMessageId: string | null = null;
   let cleanupReason: string | null = null;
 
@@ -140,9 +143,9 @@ serve(async (req) => {
 
     const parsePrompt = buildParsePrompt(email_body);
 
-    let parsed: any;
+    let parsed: ParsedPhoneIntake;
     try {
-      parsed = await callGemini(apiKey, parsePrompt, {
+      parsed = await callGemini<ParsedPhoneIntake>(apiKey, parsePrompt, {
         maxOutputTokens: 500,
         responseMimeType: "application/json",
       });
@@ -298,7 +301,9 @@ serve(async (req) => {
       });
       if (dups && dups.length > 0) {
         dupNote = `\n【重複の可能性】既存患者: ${
-          dups.map((d: any) => `${d.name_kanji || d.id}(${d.status})`).join(
+          dups.map((d: DuplicatePatient) =>
+            `${d.name_kanji || d.id}(${d.status})`
+          ).join(
             ", ",
           )
         }`;

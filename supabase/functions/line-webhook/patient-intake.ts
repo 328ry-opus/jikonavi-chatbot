@@ -1,16 +1,19 @@
 /**
  * Reads a consultation typed into the LINE talk and registers the patient.
  */
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { DuplicatePatient } from "../_shared/crm-types.ts";
 import { parseDate } from "../_shared/date-utils.ts";
 import { callGemini } from "../_shared/gemini-client.ts";
 import { cleanPatientName, resolveNameKana } from "../_shared/name-utils.ts";
 import { normalizePhone } from "../_shared/phone-utils.ts";
+import type { ExtractedPatientInfo } from "./types.ts";
 
 // ── Gemini: extract patient info from message(s) ──
 export async function tryExtractPatientInfo(
   apiKey: string,
   text: string,
-): Promise<any> {
+): Promise<ExtractedPatientInfo | null> {
   // Truncate input to prevent prompt injection via oversized content
   const sanitizedText = text.slice(0, 2000);
 
@@ -39,7 +42,7 @@ ${sanitizedText}
 - false: どちらかが欠けている場合（挨拶だけ、状況説明だけ等）`;
 
   try {
-    const result = await callGemini(apiKey, prompt, {
+    const result = await callGemini<ExtractedPatientInfo | null>(apiKey, prompt, {
       maxOutputTokens: 500,
       responseMimeType: "application/json",
     });
@@ -62,9 +65,9 @@ ${sanitizedText}
 
 // ── Register patient in CRM ──
 export async function registerPatient(
-  supabase: any,
+  supabase: SupabaseClient,
   apiKey: string,
-  info: any,
+  info: ExtractedPatientInfo,
   lineUserId: string,
 ): Promise<string | null> {
   const patientName = cleanPatientName(info.patient_name || "");
@@ -96,7 +99,8 @@ export async function registerPatient(
     });
     if (dups && dups.length > 0) {
       dupNote = `\n【重複の可能性】既存患者: ${
-        dups.map((d: any) => `${d.name_kanji || d.id}(${d.status})`).join(", ")
+        dups.map((d: DuplicatePatient) => `${d.name_kanji || d.id}(${d.status})`)
+          .join(", ")
       }`;
     }
   } catch (e) {

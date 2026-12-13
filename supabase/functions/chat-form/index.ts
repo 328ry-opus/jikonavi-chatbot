@@ -12,6 +12,7 @@ import {
   readEntryJson,
   sanitizeFormData,
 } from "../_shared/public-entry-guard.ts";
+import type { DuplicatePatient } from "../_shared/crm-types.ts";
 import { corsHeaders } from "./cors.ts";
 import { safeError, withSingleDbRetry } from "./db-retry.ts";
 import {
@@ -200,7 +201,9 @@ serve(async (req) => {
         });
       } else if (dups && dups.length > 0) {
         dupNote = `\n【重複の可能性】既存患者: ${
-          dups.map((d: any) => `${d.name_kanji || d.id}(${d.status})`).join(
+          dups.map((d: DuplicatePatient) =>
+            `${d.name_kanji || d.id}(${d.status})`
+          ).join(
             ", ",
           )
         }`;

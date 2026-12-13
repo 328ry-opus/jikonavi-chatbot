@@ -1,6 +1,7 @@
 /**
  * Finds the clinic an existing inquiry is about, from the name said on the phone.
  */
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { callGemini } from "../_shared/gemini-client.ts";
 
 // Sanitize input for PostgREST filter expressions
@@ -10,7 +11,7 @@ export function sanitizeForPostgrest(input: string): string {
 
 // ── Helper: match clinic by name (3-phase: ILIKE → Gemini select → Gemini full) ──
 export async function matchClinic(
-  supabase: any,
+  supabase: SupabaseClient,
   apiKey: string,
   clinicNameHint: string,
 ): Promise<string | null> {

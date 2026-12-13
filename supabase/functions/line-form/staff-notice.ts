@@ -2,7 +2,7 @@
  * Staff notice for a new LIFF form lead, sent through the GAS webhook.
  */
 import { generateHmacSignature } from "../_shared/auth-utils.ts";
-import { type ValidatedPayload } from "./validation.ts";
+import type { ValidatedPayload } from "./validation.ts";
 
 export async function notifyStaff(
   payload: ValidatedPayload,
