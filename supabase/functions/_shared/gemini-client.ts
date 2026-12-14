@@ -7,21 +7,39 @@ export type CallGeminiOptions = {
   parseJson?: boolean;
 };
 
-// Text answer: `parseJson: false` returns Gemini's text as it is.
+// Text answer: `parseJson: false` always returns Gemini's text as it is.
 export async function callGemini(
   apiKey: string,
   prompt: string,
   options: CallGeminiOptions & { parseJson: false },
 ): Promise<string>;
-// Any other call: JSON.parse'd when `parseJson` is true or responseMimeType is
-// "application/json", otherwise text. T names the shape the caller's prompt asks
-// for. It is not checked here, so callers must not rely on it beyond what they
-// clip or test themselves.
+// JSON answer: `parseJson: true` or `responseMimeType: "application/json"`
+// (unless `parseJson: false` matched above) returns JSON.parse'd data.
+// T names the shape the caller's prompt asks for. It is not checked here, so
+// callers must not rely on it beyond what they clip or test themselves.
 export async function callGemini<T = unknown>(
   apiKey: string,
   prompt: string,
-  options?: CallGeminiOptions,
+  options: CallGeminiOptions & (
+    | { parseJson: true }
+    | { responseMimeType: "application/json"; parseJson?: true }
+  ),
 ): Promise<T>;
+// Default text answer when neither JSON option is provided.
+export async function callGemini(
+  apiKey: string,
+  prompt: string,
+  options?: Omit<CallGeminiOptions, "parseJson" | "responseMimeType"> & {
+    parseJson?: undefined;
+    responseMimeType?: undefined;
+  },
+): Promise<string>;
+// Fallback for callers passing dynamic CallGeminiOptions.
+export async function callGemini(
+  apiKey: string,
+  prompt: string,
+  options?: CallGeminiOptions,
+): Promise<unknown>;
 export async function callGemini(
   apiKey: string,
   prompt: string,
