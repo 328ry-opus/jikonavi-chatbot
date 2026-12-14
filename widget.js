@@ -3,6 +3,37 @@
  * Self-contained chat widget with scenario + AI modes.
  * Embed: <script src="widget.js" defer></script>
  */
+/**
+ * Delivery: the live site loads this file as ONE classic script, and
+ * scripts/*.test.mjs read it as text. Keep it a single self-contained file
+ * with this file name: no import/export, no build step, no second script
+ * file. Init finds this script by "widget.js" in its src and loads the
+ * scenario JSON from the same folder.
+ * (scripts/widget-structure.test.mjs checks this and the list below.)
+ *
+ * Contents, in file order. Each name is a section heading in this file:
+ *   1. Config                     endpoints, sizes, greeting, timings, running experiment
+ *   2. State                      the one mutable state object
+ *   3. Styles                     all CSS, one template literal for the shadow root
+ *   4. Icons                      inline SVG icons, embedded logo and avatar images
+ *   5. DOM Setup                  host element, shadow root, widget markup
+ *   6. Element refs               handles to the markup, floating trigger position
+ *   7. Helpers                    messages, option buttons, input state, variant, visitor id
+ *   8. Event tracking             trackEvent, close and input-start events
+ *   9. Scenario logic             scenario nodes, privacy note, multi-field form, back
+ *  10. AI logic                   streaming chat with the chat function
+ *  11. Input handling             send button and Enter, form input validation
+ *  12. Form submission            posts the collected answers to the chat-form function
+ *  13. Toggle                     open and close
+ *  14. Global API                 window.jikonautoChat for the site's own buttons
+ *  15. Mobile bottom bar          hides the bar's chat slot, keeps the floating trigger
+ *  16. Mobile hero chat           chat button next to the phone button in the hero
+ *  17. Page leave tracking        close event when the page is hidden or left
+ *  18. Mobile peek and auto-open  bar offset, peek bubble (kept, not called), auto-open
+ *  19. Date and clinic helpers    local date, clinic page detection, {clinic} fill
+ *  20. Init                       picks the variant, loads its scenario, shows the first node
+ *  21. Mount                      visitor id, then attaches the widget to the page
+ */
 (function () {
   'use strict';
 
@@ -1241,9 +1272,11 @@
   trigger.addEventListener('click', toggle);
   container.querySelector('.jn-header-close').addEventListener('click', toggle);
 
+  // ── Global API ──────────────────────────────────────────
   // Expose global API so external buttons can open the chat
   window.jikonautoChat = { toggle, open: () => { if (!state.isOpen) toggle(); } };
 
+  // ── Mobile bottom bar ───────────────────────────────────
   // Mobile chat entry is the floating trigger (9/30). Hide the chat slot that the
   // site's bottom bar carries and return the bar to the phone/LINE two columns.
   function mountMobileBottomBarTrigger() {
@@ -1266,6 +1299,7 @@
     document.addEventListener('DOMContentLoaded', mountMobileBottomBarTrigger, { once: true });
   }
 
+  // ── Mobile hero chat ────────────────────────────────────
   // Mobile hero (11/6, Matsumoto request): on phones the site's first screen offers only
   // the phone button. Show chat and phone side by side (chat left, half each).
   // - Top page: reveal the chat button the site already renders but hides on phones.
@@ -1353,6 +1387,7 @@
     document.addEventListener('DOMContentLoaded', mountHeroChat, { once: true });
   }
 
+  // ── Page leave tracking ─────────────────────────────────
   window.addEventListener('pagehide', () => {
     trackClose('pagehide');
   });
@@ -1360,6 +1395,7 @@
     if (document.visibilityState === 'hidden') trackClose('pagehide');
   });
 
+  // ── Mobile peek and auto-open ───────────────────────────
   // Mobile: after 4 seconds (once per session) replace the floating trigger with a
   // small peek bubble above the bottom bar instead of opening the full-screen
   // chat, so the page the visitor is reading stays visible. Tapping it opens the chat.
@@ -1425,6 +1461,7 @@
     } catch (e) { /* sessionStorage blocked */ }
   }
 
+  // ── Date and clinic helpers ─────────────────────────────
   function localDateString(d) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
