@@ -258,7 +258,7 @@ serve(async (req) => {
         if (chatHandoff) {
           const lineMessage = { text, timestamp, role: "user" };
           const appended = await appendLineMessageToLog(supabase, existing.id, lineMessage);
-          await acknowledge(messagesWith(lineMessage, appended, existing.messages), "complete");
+          await acknowledge(messagesWith(lineMessage, appended, existing.messages), "received");
         }
         // Another instance is currently processing — skip to avoid duplicates
         console.log(
@@ -284,10 +284,16 @@ serve(async (req) => {
         // once. With one, only the AI can tell whether the name is there too: the sender and
         // the staff then hear once, after it has looked.
         const answerLater = chatHandoff && !!appended && mayHoldPhone(allText);
+        // Our reply to a handoff asks for a name and a number. Whoever then sends a number must
+        // not be met with silence: not when something fails, nor when the AI finds no name.
+        const contactSent = !chatHandoff && !!handoff && mayHoldPhone(allText);
         if (chatHandoff && !answerLater) {
           await acknowledge(messages, appended ? "missing" : "unclear");
         }
-        if (!appended) continue;
+        if (!appended) {
+          if (contactSent) await acknowledge(messages, "received");
+          continue;
+        }
 
         // A log that so far holds only pasted applications was never greeted:
         // this is the person's first consultation message, so guide them to
@@ -296,8 +302,9 @@ serve(async (req) => {
           await replyFormGuidance(channelAccessToken, event.replyToken);
         }
 
-        // What an unanswered handoff is told at the end; null once this message registered.
-        let state: HandoffState | null = "unclear";
+        // What the sender and the staff are told at the end. It stays set whatever fails, an
+        // exception included; null means that there is nothing to tell.
+        let state: HandoffState | null = answerLater ? "unclear" : contactSent ? "received" : null;
         try {
           // Try to extract patient info from accumulated messages. Past the limit the
           // message stays in the log for staff, and only the paid AI call is skipped.
@@ -319,9 +326,9 @@ serve(async (req) => {
               result && result.has_enough_info === true && result.patient_name &&
               result.phone
             ) {
-              state = "complete";
+              if (answerLater) state = "received";
               // Claim: set status to 'registering' atomically
-              const { data: claimed } = await supabase.from("line_message_log")
+              const { data: claimed, error: claimError } = await supabase.from("line_message_log")
                 .update({
                   status: "registering",
                   updated_at: new Date().toISOString(),
@@ -365,11 +372,17 @@ serve(async (req) => {
                     updated_at: new Date().toISOString(),
                   }).eq("id", existing.id);
                 }
+              } else if (contactSent && !claimError) {
+                // Another message from the same person is registering and answers for itself.
+                state = null;
               }
+            } else if (contactSent && result && !mayHoldPhone(text)) {
+              // Read, but still incomplete: the staff heard of the number when it came.
+              state = null;
             }
           }
         } finally {
-          if (answerLater && state) await acknowledge(messages, state);
+          if (state) await acknowledge(messages, state);
         }
         continue;
       }

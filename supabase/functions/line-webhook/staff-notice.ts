@@ -5,13 +5,15 @@ import { generateHmacSignature } from "../_shared/auth-utils.ts";
 import { type ChatHandoff, handoffArea } from "../_shared/chat-handoff.ts";
 import type { ExtractedPatientInfo } from "./types.ts";
 
+export const NOTICE_TIMEOUT_MS = 10_000;
+
 // ── Notify staff via GAS webhook ──
 export async function notifyStaff(
   info: ExtractedPatientInfo,
   patientId: string,
   handoff?: ChatHandoff | null,
 ) {
-  await postStaffNotice({
+  const sent = await postStaffNotice({
     source: "line",
     type: "new_patient",
     name: info.patient_name || "",
@@ -23,7 +25,9 @@ export async function notifyStaff(
     } : {}),
     accident_detail: info.accident_detail || "",
     patient_id: patientId,
-  });
+  }, handoff ? NOTICE_TIMEOUT_MS : undefined);
+  // For most chat handoffs this is the only e-mail, so a lost one has to leave a trace.
+  if (handoff && !sent) console.error("handoff_notice");
 }
 
 // With a timeout the answer is also read: the receiver returns 200 even when it could not

@@ -1,16 +1,15 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { parseChatHandoff } from "../_shared/chat-handoff.ts";
+import { isChatHandoff, latestChatHandoff, parseChatHandoff } from "../_shared/chat-handoff.ts";
 import {
   isOverIdentifiedLimit,
   LINE_CHAT_HANDOFF_LIMITS,
 } from "../_shared/public-entry-guard.ts";
 import { CONTACT_REQUEST_FLEX, HANDOFF_RECEIVED_FLEX, replyLineMessages } from "./line-reply.ts";
-import { postStaffNotice } from "./staff-notice.ts";
+import { NOTICE_TIMEOUT_MS, postStaffNotice } from "./staff-notice.ts";
 import { findTalkLog } from "./talk-log.ts";
 import type { TalkLogMessage } from "./types.ts";
 
 export const REPLY_TIMEOUT_MS = 10_000;
-const NOTICE_TIMEOUT_MS = 10_000;
 
 /**
  * Finds the talk log a handoff goes into. The log of a first-time sender is opened with the
@@ -47,15 +46,16 @@ const CONTACT_IN_NOTICE = {
   missing: "（自動返信で確認中）",
   /** The details may be in the talk, but they could not be read or stored: the reply asks, too. */
   unclear: "（LINEのトークを確認）",
-  /** Both were found, but this message did not register the patient. */
-  complete: "（LINEのトークを確認）",
+  /** The details were sent, but this message did not register the patient. */
+  received: "（LINEのトークを確認）",
   registered: "（CRMに登録済み）",
 } as const;
 export type HandoffState = keyof typeof CONTACT_IN_NOTICE;
 
 /**
- * Tells the sender and then the staff that the answers arrived. Call it only after trying to
- * store them, so that a slow reply or mail server cannot cost the consultation.
+ * Tells the sender and then the staff that the answers, or the name and number asked for in
+ * return, arrived. Call it only after trying to store them, so that a slow reply or mail
+ * server cannot cost the consultation.
  * `messages` is the talk log including this text.
  */
 export async function acknowledgeChatHandoff(input: {
@@ -76,9 +76,9 @@ export async function acknowledgeChatHandoff(input: {
     ], REPLY_TIMEOUT_MS);
   }
 
-  // The same text sent again. With a name or number added to it, the staff should hear of it.
-  const copies = input.messages.filter((message) => message?.text === input.text);
-  if (copies.length > 1) return;
+  // The same answers sent again. With a name or number added to them, the staff should hear of it.
+  const own = isChatHandoff(input.text) ? parseChatHandoff(input.text) : null;
+  if (own && input.messages.filter((message) => message?.text === input.text).length > 1) return;
 
   // The limit only protects the staff mailbox. A broken counter must not hide a consultation.
   const overLimit = await isOverIdentifiedLimit({
@@ -91,7 +91,8 @@ export async function acknowledgeChatHandoff(input: {
   });
   if (overLimit) return;
 
-  const handoff = parseChatHandoff(input.text);
+  // A name and number sent on their own say nothing about the case: the answers are in the talk.
+  const handoff = own ?? latestChatHandoff(input.messages) ?? parseChatHandoff("");
   const sent = await postStaffNotice({
     source: "line",
     type: "chat_handoff",

@@ -74,6 +74,7 @@ async function receive(options: {
   failedReply?: boolean;
   noticeAnswer?: () => Response;
   failedPatient?: boolean;
+  failedClaim?: boolean;
   result?: ExtractedPatientInfo;
   // The answer to the reading of the talk, in place of `result`.
   aiAnswer?: () => Response;
@@ -124,6 +125,7 @@ async function receive(options: {
       if (hasOp(q, "update")) {
         // Claiming a registration works for one delivery only.
         const expected = q.ops.find(([name, [column]]) => name === "eq" && column === "status");
+        if (expected && options.failedClaim) return { error: { message: filled } };
         if (expected && expected[1][1] !== log.status) return { data: null };
         Object.assign(log, opArgs(q, "update")![0]);
       } else if (failedReads-- > 0) return { error: { message: filled } };
@@ -252,7 +254,7 @@ Deno.test("a handoff with both details registers first; then the sender and the 
     assertEquals(r.replies, received);
     isNewPatient(r.notices);
     assertEquals([r.notices[0].name, r.notices[0].phone], ["テスト", "00000000000"]);
-    assertEquals(r.timeouts, [15_000, 10_000]);
+    assertEquals(r.timeouts, [15_000, 10_000, 10_000]);
     assert(r.prompts[0].includes("\nお名前と電話番号：" + contact + "\n</message>"));
     assertEquals(r.queries.at(-1)?.from, "chat_events");
   }
@@ -264,7 +266,7 @@ Deno.test("reading the talk and the name leaves time for the reply, however slow
   assertEquals(r.order, ["insert", "ai", "kana", "patient", "reply", "notice"]);
   assertEquals([r.patient?.name_kanji, r.patient?.name_kana], ["見本 太郎", "ミホン タロウ"]);
   // LINE takes a reply within a minute of the message.
-  assertEquals(r.timeouts, [15_000, 15_000, 10_000]);
+  assertEquals(r.timeouts, [15_000, 15_000, 10_000, 10_000]);
   const slow = await receive({
     text: filled, result: kanji,
     kanaAnswer: () => { throw new DOMException("Signal timed out.", "TimeoutError"); },
@@ -340,13 +342,59 @@ Deno.test("details sent after the handoff register the patient and are confirmed
   assertEquals(both.order, ["append", "ai", "patient", "reply", "notice"]);
   assertEquals(both.replies, received);
   isNewPatient(both.notices);
-  // Only one of the two, or anything else: the staff has the notice, so stay quiet.
-  for (const text of ["テスト", "00000000000", "追加です"]) {
-    const r = await receive({ ...before, text });
-    assertEquals([r.order, r.log.status], [["append", "ai"], "collecting"]);
+  // A number without a name is enough for a call: the staff is pointed to the talk.
+  const number = await receive({ ...before, text: "00000000000" });
+  assertEquals(number.order, ["append", "ai", "reply", "notice"]);
+  assertEquals([number.log.status, number.replies, number.notices], ["collecting", received, seeTalk]);
+  // Anything else adds nothing that the staff has not heard of, so stay quiet.
+  for (const messages of [[user(blank)], [user(blank), user("00000000000")]]) {
+    for (const text of ["テスト", "追加です"]) {
+      const r = await receive({ ...before, messages, text });
+      assertEquals([r.order, r.log.status], [["append", "ai"], "collecting"]);
+    }
   }
   const noToken = await receive({ ...before, text: contact, result: info, noReplyToken: true });
   assertEquals(noToken.order, ["append", "ai", "patient", "notice"]);
+});
+
+Deno.test("details sent after the handoff are never met with silence when something fails", async () => {
+  const before = { status: "collecting", messages: [user(blank)], text: contact };
+  for (const [steps, options] of [
+    [["ai"], { aiAnswer: () => { throw new DOMException("Signal timed out.", "TimeoutError"); } }],
+    [["ai"], { aiAnswer: () => new Response("{}", { status: 503 }) }],
+    [["ai"], { aiAnswer: () => geminiAnswer(contact) }],
+    [["ai"], { aiAnswer: () => geminiAnswer("null") }],
+    [[], { aiLimited: true }],
+    [[], { noApiKey: true }],
+    [[], { failedAppend: true }],
+    [["ai"], { result: info, failedClaim: true }],
+    [["ai", "patient"], { result: info, failedPatient: true }],
+  ] as [string[], Parameters<typeof receive>[0]][]) {
+    // Sent twice, the second one may be the one that fails to register.
+    for (const messages of [before.messages, [...before.messages, user(contact)]]) {
+      const r = await receive({ ...before, messages, ...options });
+      assertEquals(r.order, ["append", ...steps, "reply", "notice"]);
+      assertEquals([r.log.status, r.replies, r.notices], ["collecting", received, seeTalk]);
+    }
+  }
+  // The name may follow the number in a message of its own.
+  const apart = await receive({
+    ...before, messages: [user(blank), user("00000000000")], text: "テスト", aiLimited: true,
+  });
+  assertEquals([apart.order, apart.notices], [["append", "reply", "notice"], seeTalk]);
+  const limited = await receive({ ...before, aiLimited: true, limited: true });
+  assertEquals([limited.order, limited.replies], [["append", "reply"], received]);
+  // Another message from the same person registers at this moment and answers for itself.
+  for (const movedOn of ["registering", "registered"]) {
+    const r = await receive({ ...before, result: info, movedOn });
+    assertEquals([r.order, r.log.status], [["append", "ai"], movedOn]);
+  }
+  // Nothing to register without a number; and a talk without a handoff stays as it was.
+  for (const other of [{ text: "テスト" }, { messages: [user("相談")] }]) {
+    for (const failure of [{ aiLimited: true }, { failedAppend: true }]) {
+      assertEquals((await receive({ ...before, ...other, ...failure })).order, ["append"]);
+    }
+  }
 });
 
 Deno.test("collecting and fallback-only logs get just one handoff reply, never a second card", async () => {
@@ -471,6 +519,12 @@ Deno.test("a reply or notice that fails cannot undo what was stored, and leaves 
   // The patient is registered before anyone is told.
   const registered = await receive({ text: filled, result: info, failedReply: true });
   assertEquals([registered.order, registered.log.status], [["insert", "ai", "patient", "reply", "notice"], "registered"]);
+  // Mostly the only e-mail: a lost one leaves a trace, too. Ordinary talks stay as they were.
+  const noticeAnswer = () => Response.json({ success: false });
+  const lost = await receive({ text: filled, result: info, noticeAnswer });
+  assertEquals([lost.order, lost.log.status], [registered.order, "registered"]);
+  assert(lost.errors.includes("handoff_notice"));
+  assertEquals((await receive({ text: contact, result: info, noticeAnswer })).errors, []);
 });
 
 Deno.test("when the text cannot be stored, the sender and the staff are still told", async () => {
