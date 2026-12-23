@@ -23,7 +23,7 @@ test("line_continue splits visitors equally and only B adds the approved LINE op
       line_option: {
         lead: "LINEで相談したい方は",
         label: "LINEで続ける",
-        note: "ここまでの答えは引き継がれます。\nお名前と電話番号は、LINEで送れます。",
+        note: "ここまでの答えは引き継がれます。\nお名前と電話番号は、LINEに書いて送ってください。",
         after_note: "LINEが開いたら、メッセージの最後に\nお名前と電話番号を書いて送信してください。\n担当者からご連絡します。",
         after_label: "もう一度LINEを開く",
       },
