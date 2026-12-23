@@ -68,6 +68,60 @@ export const FORM_GUIDANCE_FLEX = {
   },
 };
 
+export function chatHandoffFlex(registered: boolean) {
+  const replyNote = {
+    type: "text",
+    text: "通院先をご紹介するときに、お名前とお電話番号をお聞きします。",
+    size: "xs",
+    color: "#888888",
+    wrap: true,
+  };
+  return {
+    type: "flex",
+    altText: "事故なび｜チャットの内容を受け取りました",
+    contents: {
+      type: "bubble",
+      body: {
+        type: "box",
+        layout: "vertical",
+        spacing: "md",
+        contents: [
+          {
+            type: "text",
+            text: "チャットの内容を受け取りました",
+            weight: "bold",
+            size: "md",
+            wrap: true,
+          },
+          {
+            type: "text",
+            text: "担当者がこのトークで返信します。相談フォームに入力する必要はありません。",
+            size: "sm",
+            color: "#555555",
+            wrap: true,
+          },
+          ...(registered ? [] : [replyNote]),
+        ],
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        spacing: "sm",
+        contents: [{
+          type: "button",
+          style: "secondary",
+          height: "sm",
+          action: {
+            type: "uri",
+            label: "電話で相談（24時間・無料）",
+            uri: "tel:0120911427",
+          },
+        }],
+      },
+    },
+  };
+}
+
 export async function replyFormGuidance(
   channelAccessToken: string,
   replyToken: string,

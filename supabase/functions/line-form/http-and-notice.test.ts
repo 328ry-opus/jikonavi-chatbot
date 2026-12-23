@@ -87,7 +87,7 @@ Deno.test("linkLineMessageLog marks the user's latest talk log as registered", a
     assertEquals(queries[0], {
       from: "line_message_log",
       ops: [
-        ["select", ["id"]],
+        ["select", ["id, messages"]],
         ["eq", ["line_user_id", "U123"]],
         ["order", ["created_at", { ascending: false }]],
         ["limit", [1]],

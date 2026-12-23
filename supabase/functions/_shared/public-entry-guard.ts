@@ -48,6 +48,11 @@ export const LINE_TALK_AI_LIMITS: EntryLimit[] = [
   { label: "all", limit: 500, windowSeconds: 86400, perClient: false },
 ];
 
+export const LINE_CHAT_HANDOFF_LIMITS: EntryLimit[] = [
+  { label: "client", limit: 5, windowSeconds: 86400, perClient: true },
+  { label: "all", limit: 100, windowSeconds: 86400, perClient: false },
+];
+
 // A condolence application pasted into LINE after the site form failed. A person sends
 // one; the limit only stops a sender who keeps pasting.
 export const LINE_FORM_FALLBACK_LIMITS: EntryLimit[] = [
@@ -114,6 +119,7 @@ export async function isOverIdentifiedLimit(input: {
   scope: string;
   limits: EntryLimit[];
   pepper: string;
+  whenUnavailable?: "allow" | "block";
 }): Promise<boolean> {
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -129,7 +135,7 @@ export async function isOverIdentifiedLimit(input: {
     });
     if (error || typeof data !== "boolean") {
       console.error("Entry limit unavailable:", input.scope, limit.label);
-      return true;
+      return input.whenUnavailable !== "allow";
     }
     if (!data) {
       console.warn("Entry limit reached:", input.scope, limit.label);

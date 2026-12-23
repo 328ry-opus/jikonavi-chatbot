@@ -31,3 +31,13 @@ export async function appendLineMessageToLog(
   }
   return data;
 }
+
+/** The whole talk including `message`, also when the append failed or did not return it. */
+export function messagesWith(
+  message: TalkLogMessage,
+  appended: { messages?: unknown } | null,
+  before: unknown,
+): TalkLogMessage[] {
+  if (Array.isArray(appended?.messages)) return appended.messages;
+  return [...(Array.isArray(before) ? before : []), message];
+}

@@ -10,6 +10,9 @@ import {
   LINE_TALK_AI_LIMITS,
 } from "../_shared/public-entry-guard.ts";
 import { isMedicineFallback } from "../_shared/site-form-fallback.ts";
+import { extractionText, isChatHandoff, latestChatHandoff } from "../_shared/chat-handoff.ts";
+import { linkChatHandoff } from "../_shared/chat-handoff-link.ts";
+import { acknowledgeChatHandoff, openLogWithHandoff } from "./chat-handoff-intake.ts";
 
 import { timingSafeEqual } from "../_shared/auth-utils.ts";
 import {
@@ -21,11 +24,7 @@ import { replyFormGuidance } from "./line-reply.ts";
 import { handleMedicineFallback } from "./medicine-fallback.ts";
 import { registerPatient, tryExtractPatientInfo } from "./patient-intake.ts";
 import { notifyStaff } from "./staff-notice.ts";
-import {
-  appendLineMessageToLog,
-  FORM_FALLBACK_KIND,
-  isFallbackOnlyLog,
-} from "./talk-log.ts";
+import { appendLineMessageToLog, isFallbackOnlyLog, messagesWith } from "./talk-log.ts";
 import type { LineWebhookPayload, TalkLogMessage } from "./types.ts";
 
 const CORS_HEADERS = {
@@ -155,6 +154,23 @@ serve(async (req) => {
         continue;
       }
 
+      // Answers carried over from the site chat take the ordinary path below. The text is
+      // stored first; only then are the sender and the staff told that it arrived.
+      const chatHandoff = isChatHandoff(text);
+      const openedLog = chatHandoff &&
+        await openLogWithHandoff(supabase, userId, { text, timestamp, role: "user" });
+      const acknowledge = (messages: TalkLogMessage[], registered = false) =>
+        acknowledgeChatHandoff({
+          supabase,
+          userId,
+          pepper: supabaseKey,
+          channelAccessToken,
+          replyToken: event.replyToken,
+          text,
+          messages,
+          registered,
+        });
+
       // ── Atomic upsert: claim or get existing log for this user ──
       const { data: existing } = await supabase
         .from("line_message_log")
@@ -163,6 +179,12 @@ serve(async (req) => {
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
+
+      if (chatHandoff && !existing) {
+        // No log could be written or read: the staff notice is the only trace left.
+        await acknowledge([]);
+        continue;
+      }
 
       if (existing?.status === "registered") {
         // Already registered — append message to log AND to patient notes.
@@ -181,6 +203,9 @@ serve(async (req) => {
             : {}),
         };
         const appended = await appendLineMessageToLog(supabase, existing.id, lineMessage);
+        if (chatHandoff) {
+          await acknowledge(messagesWith(lineMessage, appended, existing.messages), true);
+        }
         if (!appended) continue;
 
         // Append to patient notes so staff can see follow-up messages. When the
@@ -220,6 +245,11 @@ serve(async (req) => {
       }
 
       if (existing?.status === "registering") {
+        if (chatHandoff) {
+          const lineMessage = { text, timestamp, role: "user" };
+          const appended = await appendLineMessageToLog(supabase, existing.id, lineMessage);
+          await acknowledge(messagesWith(lineMessage, appended, existing.messages));
+        }
         // Another instance is currently processing — skip to avoid duplicates
         console.log(
           `User ${userId} is being registered by another instance, skipping`,
@@ -234,16 +264,17 @@ serve(async (req) => {
           timestamp,
           role: "user",
         };
-        const appended = await appendLineMessageToLog(supabase, existing.id, lineMessage);
+        const appended = openedLog
+          ? existing
+          : await appendLineMessageToLog(supabase, existing.id, lineMessage);
+        const messages = messagesWith(lineMessage, appended, existing.messages);
+        if (chatHandoff) await acknowledge(openedLog ? [lineMessage] : messages);
         if (!appended) continue;
-        const messages = Array.isArray(appended.messages)
-          ? appended.messages
-          : [...(existing.messages || []), lineMessage];
 
         // A log that so far holds only pasted applications was never greeted:
         // this is the person's first consultation message, so guide them to
         // the form exactly as a new user would be.
-        if (event.replyToken && isFallbackOnlyLog(existing.messages)) {
+        if (event.replyToken && isFallbackOnlyLog(existing.messages) && !chatHandoff) {
           await replyFormGuidance(channelAccessToken, event.replyToken);
         }
 
@@ -257,9 +288,7 @@ serve(async (req) => {
           pepper: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
         });
         if (apiKey && !overAiLimit) {
-          const allText = messages.filter((m: TalkLogMessage) =>
-            m.role === "user" && m.kind !== FORM_FALLBACK_KIND
-          ).map((m: TalkLogMessage) => m.text).join("\n");
+          const allText = extractionText(messages);
           const result = await tryExtractPatientInfo(apiKey, allText);
 
           if (
@@ -278,11 +307,13 @@ serve(async (req) => {
               .maybeSingle();
 
             if (claimed) {
+              const handoff = latestChatHandoff(messages);
               const patientId = await registerPatient(
                 supabase,
                 apiKey,
                 result,
                 userId,
+                handoff,
               );
               if (patientId) {
                 await supabase.from("line_message_log").update({
@@ -294,7 +325,8 @@ serve(async (req) => {
                 console.log(
                   `Registered patient ${patientId} from LINE user ${userId}`,
                 );
-                await notifyStaff(result, patientId);
+                await notifyStaff(result, patientId, handoff);
+                if (handoff?.receipt) await linkChatHandoff(supabase, handoff.receipt, patientId);
               } else {
                 // Registration failed — revert to collecting
                 await supabase.from("line_message_log").update({
