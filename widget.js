@@ -55,13 +55,13 @@
   };
 
   // Experiment config (max 2 variants at a time)
-  // 11/6: contact_friction ended (7/4-11/6: contact step -> submit A 38.4% vs B 34.1%,
-  // B did not win), so A stays and the new B adds a note on how the contact details are handled.
+  // 12/23: privacy_note ended (11/6-12/23: contact step -> submit 27.7% with the note vs 24.3%
+  // without, z=1.24; approved for everyone), so scenario.json now carries the note.
+  // No test is running: one arm, with its own id so the finished test's figures stay as they are.
   const EXPERIMENT = {
-    id: 'privacy_note',
+    id: 'privacy_note_all',
     variants: [
-      { key: 'a', weight: 0.5, file: 'scenario.json' },
-      { key: 'b', weight: 0.5, file: 'scenario_privacy_note.json' },
+      { key: 'a', weight: 1, file: 'scenario.json' },
     ],
   };
 
@@ -703,8 +703,8 @@
     addMessage(node.message, 'bot');
     if (node.options) {
       showOptions(node.options, node.phone_number);
-      // 11/6: variant b also shows the privacy note on the first screen, because most
-      // visitors leave before answering (open -> start 6.6%), not only at the contact step.
+      // 11/6: the privacy note is also on the first screen, because most visitors leave
+      // before answering (open -> start 6.6%), not only at the contact step.
       const note = renderPrivacyNote(node.privacy_note);
       const wrapper = optionsContainer.querySelector('.jn-options');
       if (note && wrapper) {
