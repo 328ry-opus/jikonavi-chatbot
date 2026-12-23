@@ -5,37 +5,27 @@ import test from "node:test";
 const source = await readFile(new URL("../widget.js", import.meta.url), "utf8");
 const load = async (file) => JSON.parse(await readFile(new URL(`../${file}`, import.meta.url), "utf8"));
 
-test("the served experiment files exist and carry matching meta", async () => {
+test("no test is running: one arm serves scenario.json, under its own experiment id", async () => {
   const id = source.match(/const EXPERIMENT = \{\s*id: '([^']+)'/u)?.[1];
-  assert.equal(id, "privacy_note");
-  const files = [...source.matchAll(/\{ key: '([ab])', weight: [\d.]+, file: '([^']+)' \}/gu)];
-  assert.equal(files.length, 2);
-  for (const [, key, file] of files) {
-    const scenario = await load(file);
-    assert.equal(scenario._meta.experiment_id, id);
-    assert.equal(scenario._meta.variant, key);
-    assert.equal(scenario._meta.scenario_version, "2026-11-06c");
-  }
+  assert.equal(id, "privacy_note_all");
+  const files = [...source.matchAll(/\{ key: '([ab])', weight: ([\d.]+), file: '([^']+)' \}/gu)];
+  assert.deepEqual(files.map(([, key, weight, file]) => [key, weight, file]), [["a", "1", "scenario.json"]]);
+  const { _meta: meta } = await load("scenario.json");
+  assert.deepEqual(meta, { experiment_id: id, variant: "a", scenario_version: "2026-12-23" });
 });
 
-test("variant b differs from a only by the privacy note on the first screens and the contact step", async () => {
-  const a = await load("scenario.json");
-  const b = await load("scenario_privacy_note.json");
-  const notes = [];
-  const pick = (s, path) => path.reduce((o, k) => o[k], s);
-  for (const path of [["root"], ["clinic_entry", "root"], ["step3_contact"]]) {
-    const { privacy_note: note, ...rest } = pick(b, path);
-    assert.deepEqual(rest, pick(a, path));
-    assert.equal(pick(a, path).privacy_note, undefined);
+test("everyone gets the privacy note on the first screens and the contact step", async () => {
+  const s = await load("scenario.json");
+  const notes = [s.root, s.clinic_entry.root, s.step3_contact].map((node) => node.privacy_note);
+  for (const note of notes) {
     assert.equal(note.link_url, "https://jiko-navi.jp/policy/");
     assert.equal(note.link_label, "個人情報の取り扱い");
-    notes.push(note.text);
+    assert.match(note.text, /のためにのみ使用いたします。$/u);
   }
-  assert.equal(new Set(notes).size, 1);
-  assert.match(notes[0], /のためにのみ使用いたします。$/u);
-  const strip = (s) => ({ ...s, _meta: { ...s._meta, variant: "" }, root: null, step3_contact: null,
-    clinic_entry: { ...s.clinic_entry, root: null } });
-  assert.deepEqual(strip(b), strip(a));
+  assert.equal(new Set(notes.map((note) => note.text)).size, 1);
+  // Same content as the arm that was tested; only the meta differs.
+  const tested = await load("scenario_privacy_note.json");
+  assert.deepEqual({ ...s, _meta: null }, { ...tested, _meta: null });
 });
 
 test("clinic pages get a greeting and choices with the clinic name that fit the stored inquiry type", async () => {
