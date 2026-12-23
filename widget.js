@@ -47,6 +47,7 @@
     widgetWidth: 380,
     widgetHeight: 640,
     maxInputLength: 500,
+    lineId: '@627xhuvy',
     botName: '事故なび',
     // Mobile auto-open delay. 11/6: 4000 -> 1000 (Matsumoto request: open sooner so
     // fewer visitors leave before the chat appears; the page still shows for a moment).
@@ -57,11 +58,12 @@
   // Experiment config (max 2 variants at a time)
   // 12/23: privacy_note ended (11/6-12/23: contact step -> submit 27.7% with the note vs 24.3%
   // without, z=1.24; approved for everyone), so scenario.json now carries the note.
-  // No test is running: one arm, with its own id so the finished test's figures stay as they are.
+  // Many visitors leave at the contact step. Offer LINE to half of them.
   const EXPERIMENT = {
-    id: 'privacy_note_all',
+    id: 'line_continue',
     variants: [
-      { key: 'a', weight: 1, file: 'scenario.json' },
+      { key: 'a', weight: 0.5, file: 'scenario.json' },
+      { key: 'b', weight: 0.5, file: 'scenario_line_continue.json' },
     ],
   };
 
@@ -395,6 +397,33 @@
     .jn-form-privacy p { margin: 0; }
     .jn-form-privacy.jn-options-privacy { margin: 6px 0 0; }
     .jn-form-privacy a { color: ${CONFIG.brandColor}; text-decoration: underline; text-underline-offset: 2px; }
+
+    .jn-line-lead { display: flex; align-items: center; gap: 10px; margin: 14px 0 8px; font-size: 13px; font-weight: 700; color: #334155; }
+    .jn-line-lead::before, .jn-line-lead::after { content: ""; flex: 1; height: 1px; background: #dbe2ec; }
+    .jn-line-btn { display: block; text-align: center; min-height: 44px; padding: 12px; border-radius: 10px; background: #06C755; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; text-decoration: none; }
+    .jn-line-note { margin-top: 6px; font-size: 12px; line-height: 1.6; color: #475569; text-align: center; white-space: pre-line; text-wrap: balance; word-break: auto-phrase; }
+
+    /* Fit the extra contact option on short screens without scrolling where possible. */
+    @media (max-width: 480px) and (max-height: 720px), (max-width: 340px) {
+      .jn-window:has(.jn-line-alt) .jn-messages { min-height: 58px; padding-block: 2px; }
+      .jn-window:has(.jn-line-alt) .jn-msg:last-child .jn-msg-bubble { padding-block: 4px; }
+      .jn-form:has(.jn-line-alt) { padding-block: 4px 8px; }
+      .jn-form:has(.jn-line-alt) .jn-form-group { margin-bottom: 6px; }
+      .jn-form:has(.jn-line-alt) .jn-form-label { margin-bottom: 2px; }
+      .jn-form:has(.jn-line-alt) .jn-radio-btn { padding-inline: 5px; }
+      .jn-form:has(.jn-line-alt) .jn-form-privacy { padding: 6px 8px; margin-bottom: 4px; }
+      .jn-form:has(.jn-line-alt) .jn-form-privacy a { white-space: nowrap; }
+    }
+    @media (max-width: 480px) and (max-height: 620px) {
+      .jn-window:has(.jn-line-alt) .jn-header { padding-block: 4px; }
+      .jn-form:has(.jn-line-alt) { padding-block: 0 4px; }
+      .jn-form:has(.jn-line-alt) .jn-form-group:has(input) {
+        display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center;
+      }
+      .jn-form:has(.jn-line-alt) .jn-form-input { padding-block: 5px; }
+      .jn-form:has(.jn-line-alt) .jn-form-error { grid-column: 1 / -1; }
+      .jn-form:has(.jn-line-alt) .jn-form-privacy { padding-block: 4px; line-height: 1.4; }
+    }
 
     .jn-form-error {
       font-size: 11px; color: #e74c3c; margin-top: 4px; display: none;
@@ -745,6 +774,70 @@
     return box;
   }
 
+  // Only the consultation answers belong in the link: a name or number typed into the form
+  // stays out of the URL. The last line is left blank for the sender to fill in inside LINE.
+  function lineContinueText(answers, sessionId) {
+    if (typeof sessionId !== 'string' || !/^[0-9a-f]{8}/i.test(sessionId)) return '';
+    const clean = (value, max = 60) => {
+      if (typeof value !== 'string') return '';
+      const singleLine = value.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]+/gu, ' ').trim();
+      return Array.from(singleLine).slice(0, max).join('').trimEnd();
+    };
+    const lines = ['【最後にお名前と電話番号を書いて送信してください】事故なびのチャットの続き'];
+    const add = (label, value) => {
+      if (value) lines.push(label + '：' + value);
+    };
+    add('相談内容', clean(answers.inquiry_type));
+    add('事故の状況', clean(answers.accident_situation));
+    const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean(answers.accident_date));
+    if (date) add('事故にあった日', date[1] + '年' + Number(date[2]) + '月' + Number(date[3]) + '日');
+    add('症状', clean(answers.symptoms, 120));
+    add('希望エリア', clean(clean(answers.pref) + clean(answers.area)));
+    add('受付番号', 'C-' + sessionId.slice(0, 8).toUpperCase());
+    lines.push('お名前と電話番号：');
+    return lines.join('\n');
+  }
+
+  function renderLineOption(option) {
+    if (!option || !/iPhone|iPod|Android/.test(navigator.userAgent)) return null;
+    const text = lineContinueText(state.formData, state.sessionId);
+    if (!text) return null;
+
+    const box = document.createElement('div');
+    box.className = 'jn-line-alt';
+    const lead = document.createElement('p');
+    lead.className = 'jn-line-lead';
+    lead.textContent = option.lead;
+    const btn = document.createElement('a');
+    btn.className = 'jn-line-btn';
+    btn.href = 'https://line.me/R/oaMessage/' + encodeURIComponent(CONFIG.lineId) + '/?' + encodeURIComponent(text);
+    btn.target = '_blank';
+    btn.rel = 'noopener';
+    btn.textContent = option.label;
+    const note = document.createElement('p');
+    note.className = 'jn-line-note';
+    note.textContent = option.note;
+    box.append(lead, btn, note);
+    btn.addEventListener('click', () => {
+      trackEvent('navigate', 'line_continue');
+      try {
+        window.dataLayer = window.dataLayer || [];
+        window.dataLayer.push({ event: 'jn_chat_line_continue', jn_variant: state.abVariant });
+      } catch (e) { /* analytics must not interrupt navigation */ }
+      note.textContent = option.after_note;
+      btn.textContent = option.after_label;
+      if (typeof option.friend_note === 'string' && option.friend_note && !note.nextElementSibling) {
+        const friendNote = document.createElement('p');
+        friendNote.className = 'jn-line-note';
+        friendNote.textContent = option.friend_note;
+        box.appendChild(friendNote);
+      }
+      scrollToBottom();
+      box.scrollIntoView({ block: 'nearest' });
+    });
+    return box;
+  }
+
   function renderMultiFieldForm(node) {
     clearOptions();
     const form = document.createElement('div');
@@ -999,6 +1092,8 @@
       showScenarioNode(node.next);
     });
     form.appendChild(submitBtn);
+    const lineOption = renderLineOption(node.line_option);
+    if (lineOption) form.appendChild(lineOption);
 
     optionsContainer.appendChild(form);
     scrollToBottom();
