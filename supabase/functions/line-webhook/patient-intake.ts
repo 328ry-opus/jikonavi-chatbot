@@ -2,7 +2,7 @@
  * Reads a consultation typed into the LINE talk and registers the patient.
  */
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { type ChatHandoff, handoffArea } from "../_shared/chat-handoff.ts";
+import { type ChatHandoff, EXTRACTION_CHARS, handoffArea } from "../_shared/chat-handoff.ts";
 import type { DuplicatePatient } from "../_shared/crm-types.ts";
 import { parseDate } from "../_shared/date-utils.ts";
 import { callGemini } from "../_shared/gemini-client.ts";
@@ -10,13 +10,18 @@ import { cleanPatientName, resolveNameKana } from "../_shared/name-utils.ts";
 import { normalizePhone } from "../_shared/phone-utils.ts";
 import type { ExtractedPatientInfo } from "./types.ts";
 
+// A chat handoff may be waiting for its reply, and LINE accepts one for a minute only.
+// Reading the talk and the name takes two calls. Other talks wait as long as before.
+export const HANDOFF_AI_TIMEOUT_MS = 15_000;
+
 // ── Gemini: extract patient info from message(s) ──
 export async function tryExtractPatientInfo(
   apiKey: string,
   text: string,
+  timeoutMs?: number,
 ): Promise<ExtractedPatientInfo | null> {
   // Truncate input to prevent prompt injection via oversized content
-  const sanitizedText = text.slice(0, 2000);
+  const sanitizedText = text.slice(0, EXTRACTION_CHARS);
 
   const prompt =
     `あなたはLINEメッセージから患者情報を抽出するパーサーです。以下の<message>タグ内のテキストから情報を抽出してJSON形式で返してください。
@@ -46,6 +51,7 @@ ${sanitizedText}
     const result = await callGemini<ExtractedPatientInfo | null>(apiKey, prompt, {
       maxOutputTokens: 500,
       responseMimeType: "application/json",
+      timeoutMs,
     });
     // Sanitize Gemini output field lengths
     if (result) {
@@ -91,6 +97,7 @@ export async function registerPatient(
   const { nameKana, nameKanji, kanaPredicted } = await resolveNameKana(
     apiKey,
     patientName,
+    handoff ? HANDOFF_AI_TIMEOUT_MS : undefined,
   );
 
   // Parse dates (use JST = UTC+9)

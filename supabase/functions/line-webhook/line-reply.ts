@@ -68,17 +68,18 @@ export const FORM_GUIDANCE_FLEX = {
   },
 };
 
-export function chatHandoffFlex(registered: boolean) {
-  const replyNote = {
+// ── Replies to answers carried over from the site chat ──
+function handoffCard(title: string, text: string, example = "") {
+  const line = (text: string, size: string, color: string) => ({
     type: "text",
-    text: "通院先をご紹介するときに、お名前とお電話番号をお聞きします。",
-    size: "xs",
-    color: "#888888",
+    text,
+    size,
+    color,
     wrap: true,
-  };
+  });
   return {
     type: "flex",
-    altText: "事故なび｜チャットの内容を受け取りました",
+    altText: `事故なび｜${title}`,
     contents: {
       type: "bubble",
       body: {
@@ -86,21 +87,9 @@ export function chatHandoffFlex(registered: boolean) {
         layout: "vertical",
         spacing: "md",
         contents: [
-          {
-            type: "text",
-            text: "チャットの内容を受け取りました",
-            weight: "bold",
-            size: "md",
-            wrap: true,
-          },
-          {
-            type: "text",
-            text: "担当者がこのトークで返信します。相談フォームに入力する必要はありません。",
-            size: "sm",
-            color: "#555555",
-            wrap: true,
-          },
-          ...(registered ? [] : [replyNote]),
+          { type: "text", text: title, weight: "bold", size: "md", wrap: true },
+          line(text, "sm", "#555555"),
+          ...(example ? [line(example, "xs", "#888888")] : []),
         ],
       },
       footer: {
@@ -122,6 +111,17 @@ export function chatHandoffFlex(registered: boolean) {
   };
 }
 
+export const CONTACT_REQUEST_FLEX = handoffCard(
+  "チャットの内容を受け取りました",
+  "担当者がご案内するために、お名前とお電話番号の両方を、このトークに送ってください。",
+  "例：山田 太郎 090-1234-5678",
+);
+
+export const HANDOFF_RECEIVED_FLEX = handoffCard(
+  "ご相談の内容を受け取りました",
+  "担当者からご連絡します。相談フォームに入力する必要はありません。",
+);
+
 export async function replyFormGuidance(
   channelAccessToken: string,
   replyToken: string,
@@ -133,6 +133,7 @@ export async function replyLineMessages(
   channelAccessToken: string,
   replyToken: string,
   messages: unknown[],
+  timeoutMs?: number,
 ): Promise<void> {
   try {
     const res = await fetch("https://api.line.me/v2/bot/message/reply", {
@@ -145,6 +146,7 @@ export async function replyLineMessages(
         replyToken,
         messages,
       }),
+      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     });
     if (!res.ok) {
       console.error("LINE reply failed:", res.status, await res.text());

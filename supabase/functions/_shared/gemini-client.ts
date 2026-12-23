@@ -5,6 +5,7 @@ export type CallGeminiOptions = {
   responseMimeType?: string;
   thinkingBudget?: number;
   parseJson?: boolean;
+  timeoutMs?: number;
 };
 
 // Text answer: `parseJson: false` always returns Gemini's text as it is.
@@ -52,6 +53,7 @@ export async function callGemini(
     responseMimeType,
     thinkingBudget = 0,
     parseJson,
+    timeoutMs,
   } = options;
 
   const generationConfig: Record<string, unknown> = {
@@ -75,6 +77,7 @@ export async function callGemini(
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig,
       }),
+      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     },
   );
 

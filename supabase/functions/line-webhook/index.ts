@@ -10,9 +10,19 @@ import {
   LINE_TALK_AI_LIMITS,
 } from "../_shared/public-entry-guard.ts";
 import { isMedicineFallback } from "../_shared/site-form-fallback.ts";
-import { extractionText, isChatHandoff, latestChatHandoff } from "../_shared/chat-handoff.ts";
+import {
+  extractionText,
+  isChatHandoff,
+  latestChatHandoff,
+  mayHoldPhone,
+} from "../_shared/chat-handoff.ts";
 import { linkChatHandoff } from "../_shared/chat-handoff-link.ts";
-import { acknowledgeChatHandoff, findOrOpenLog } from "./chat-handoff-intake.ts";
+import {
+  acknowledgeChatHandoff,
+  findOrOpenLog,
+  type HandoffState,
+  REPLY_TIMEOUT_MS,
+} from "./chat-handoff-intake.ts";
 
 import { timingSafeEqual } from "../_shared/auth-utils.ts";
 import {
@@ -20,9 +30,9 @@ import {
   normalizeEventId,
   recordLineFollowup,
 } from "../_shared/line-followup.ts";
-import { replyFormGuidance } from "./line-reply.ts";
+import { HANDOFF_RECEIVED_FLEX, replyFormGuidance, replyLineMessages } from "./line-reply.ts";
 import { handleMedicineFallback } from "./medicine-fallback.ts";
-import { registerPatient, tryExtractPatientInfo } from "./patient-intake.ts";
+import { HANDOFF_AI_TIMEOUT_MS, registerPatient, tryExtractPatientInfo } from "./patient-intake.ts";
 import { notifyStaff } from "./staff-notice.ts";
 import {
   appendLineMessageToLog,
@@ -160,12 +170,12 @@ serve(async (req) => {
       }
 
       // Answers carried over from the site chat take the ordinary path below. The text is
-      // stored first; only then are the sender and the staff told that it arrived.
+      // stored first; then the sender and the staff are told once that it arrived.
       const chatHandoff = isChatHandoff(text);
       const handoffLog = chatHandoff
         ? await findOrOpenLog(supabase, userId, { text, timestamp, role: "user" })
         : null;
-      const acknowledge = (messages: TalkLogMessage[], registered = false) =>
+      const acknowledge = (messages: TalkLogMessage[], state: HandoffState) =>
         acknowledgeChatHandoff({
           supabase,
           userId,
@@ -174,7 +184,7 @@ serve(async (req) => {
           replyToken: event.replyToken,
           text,
           messages,
-          registered,
+          state,
         });
 
       // ── Atomic upsert: claim or get existing log for this user ──
@@ -182,7 +192,7 @@ serve(async (req) => {
 
       if (chatHandoff && !existing) {
         // No log could be written or read: the staff notice is the only trace left.
-        await acknowledge([]);
+        await acknowledge([], "unclear");
         continue;
       }
 
@@ -204,7 +214,7 @@ serve(async (req) => {
         };
         const appended = await appendLineMessageToLog(supabase, existing.id, lineMessage);
         if (chatHandoff) {
-          await acknowledge(messagesWith(lineMessage, appended, existing.messages), true);
+          await acknowledge(messagesWith(lineMessage, appended, existing.messages), "registered");
         }
         if (!appended) continue;
 
@@ -248,7 +258,7 @@ serve(async (req) => {
         if (chatHandoff) {
           const lineMessage = { text, timestamp, role: "user" };
           const appended = await appendLineMessageToLog(supabase, existing.id, lineMessage);
-          await acknowledge(messagesWith(lineMessage, appended, existing.messages));
+          await acknowledge(messagesWith(lineMessage, appended, existing.messages), "complete");
         }
         // Another instance is currently processing — skip to avoid duplicates
         console.log(
@@ -268,7 +278,15 @@ serve(async (req) => {
           ? existing
           : await appendLineMessageToLog(supabase, existing.id, lineMessage);
         const messages = messagesWith(lineMessage, appended, existing.messages);
-        if (chatHandoff) await acknowledge(messages);
+        const allText = extractionText(messages);
+        const handoff = latestChatHandoff(messages);
+        // Nobody is registered without a phone number, so a handoff without one is answered at
+        // once. With one, only the AI can tell whether the name is there too: the sender and
+        // the staff then hear once, after it has looked.
+        const answerLater = chatHandoff && !!appended && mayHoldPhone(allText);
+        if (chatHandoff && !answerLater) {
+          await acknowledge(messages, appended ? "missing" : "unclear");
+        }
         if (!appended) continue;
 
         // A log that so far holds only pasted applications was never greeted:
@@ -278,64 +296,80 @@ serve(async (req) => {
           await replyFormGuidance(channelAccessToken, event.replyToken);
         }
 
-        // Try to extract patient info from accumulated messages. Past the limit the
-        // message stays in the log for staff, and only the paid AI call is skipped.
-        const overAiLimit = apiKey && await isOverIdentifiedLimit({
-          consume: (args) => supabase.rpc("consume_public_entry_limit", args),
-          subject: userId,
-          scope: "line_talk",
-          limits: LINE_TALK_AI_LIMITS,
-          pepper: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
-        });
-        if (apiKey && !overAiLimit) {
-          const allText = extractionText(messages);
-          const result = await tryExtractPatientInfo(apiKey, allText);
+        // What an unanswered handoff is told at the end; null once this message registered.
+        let state: HandoffState | null = "unclear";
+        try {
+          // Try to extract patient info from accumulated messages. Past the limit the
+          // message stays in the log for staff, and only the paid AI call is skipped.
+          const overAiLimit = apiKey && await isOverIdentifiedLimit({
+            consume: (args) => supabase.rpc("consume_public_entry_limit", args),
+            subject: userId,
+            scope: "line_talk",
+            limits: LINE_TALK_AI_LIMITS,
+            pepper: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+          });
+          if (apiKey && !overAiLimit) {
+            const result = await tryExtractPatientInfo(
+              apiKey,
+              allText,
+              handoff ? HANDOFF_AI_TIMEOUT_MS : undefined,
+            );
 
-          if (
-            result && result.has_enough_info === true && result.patient_name &&
-            result.phone
-          ) {
-            // Claim: set status to 'registering' atomically
-            const { data: claimed } = await supabase.from("line_message_log")
-              .update({
-                status: "registering",
-                updated_at: new Date().toISOString(),
-              })
-              .eq("id", existing.id)
-              .eq("status", "collecting")
-              .select("id")
-              .maybeSingle();
-
-            if (claimed) {
-              const handoff = latestChatHandoff(messages);
-              const patientId = await registerPatient(
-                supabase,
-                apiKey,
-                result,
-                userId,
-                handoff,
-              );
-              if (patientId) {
-                await supabase.from("line_message_log").update({
-                  status: "registered",
-                  patient_id: patientId,
-                  parsed_data: result,
+            if (
+              result && result.has_enough_info === true && result.patient_name &&
+              result.phone
+            ) {
+              state = "complete";
+              // Claim: set status to 'registering' atomically
+              const { data: claimed } = await supabase.from("line_message_log")
+                .update({
+                  status: "registering",
                   updated_at: new Date().toISOString(),
-                }).eq("id", existing.id);
-                console.log(
-                  `Registered patient ${patientId} from LINE user ${userId}`,
+                })
+                .eq("id", existing.id)
+                .eq("status", "collecting")
+                .select("id")
+                .maybeSingle();
+
+              if (claimed) {
+                const patientId = await registerPatient(
+                  supabase,
+                  apiKey,
+                  result,
+                  userId,
+                  handoff,
                 );
-                await notifyStaff(result, patientId, handoff);
-                if (handoff?.receipt) await linkChatHandoff(supabase, handoff.receipt, patientId);
-              } else {
-                // Registration failed — revert to collecting
-                await supabase.from("line_message_log").update({
-                  status: "collecting",
-                  updated_at: new Date().toISOString(),
-                }).eq("id", existing.id);
+                if (patientId) {
+                  state = null;
+                  await supabase.from("line_message_log").update({
+                    status: "registered",
+                    patient_id: patientId,
+                    parsed_data: result,
+                    updated_at: new Date().toISOString(),
+                  }).eq("id", existing.id);
+                  console.log(
+                    `Registered patient ${patientId} from LINE user ${userId}`,
+                  );
+                  // They were asked for both, so tell them that both arrived.
+                  if (handoff && event.replyToken && (answerLater || !chatHandoff)) {
+                    await replyLineMessages(channelAccessToken, event.replyToken, [
+                      HANDOFF_RECEIVED_FLEX,
+                    ], REPLY_TIMEOUT_MS);
+                  }
+                  await notifyStaff(result, patientId, handoff);
+                  if (handoff?.receipt) await linkChatHandoff(supabase, handoff.receipt, patientId);
+                } else {
+                  // Registration failed — revert to collecting
+                  await supabase.from("line_message_log").update({
+                    status: "collecting",
+                    updated_at: new Date().toISOString(),
+                  }).eq("id", existing.id);
+                }
               }
             }
           }
+        } finally {
+          if (answerLater && state) await acknowledge(messages, state);
         }
         continue;
       }

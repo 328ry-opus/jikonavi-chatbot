@@ -1,6 +1,6 @@
 import { assert, assertEquals } from "https://deno.land/std@0.208.0/assert/mod.ts";
 import { linkLineMessageLog } from "../line-form/talk-log-link.ts";
-import { CHAT_HANDOFF_HEADER } from "./chat-handoff.ts";
+import { CHAT_HANDOFF_TITLE } from "./chat-handoff.ts";
 import { linkChatHandoff } from "./chat-handoff-link.ts";
 import { fakeSupabase, hasOp, opArgs, withClock, withConsole } from "./test-support.ts";
 
@@ -90,8 +90,8 @@ Deno.test("LIFF uses the latest handoff only after linking the log; session fail
     const db = fakeSupabase((q) => {
       if (q.from === "line_message_log" && hasOp(q, "select")) {
         return { data: { id: "log", messages: [
-          { role: "user", text: CHAT_HANDOFF_HEADER + "\n受付番号：C-00000000" },
-          { role: "user", text: CHAT_HANDOFF_HEADER + "\n受付番号：" + receipt },
+          { role: "user", text: CHAT_HANDOFF_TITLE + "\n受付番号：C-00000000" },
+          { role: "user", text: CHAT_HANDOFF_TITLE + "\n受付番号：" + receipt },
           { role: "user", text: "追記" },
         ] } };
       }

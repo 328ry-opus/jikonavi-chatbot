@@ -2,9 +2,11 @@ import { PREFECTURES } from "../chat-form/form-fields.ts";
 import { FORM_FALLBACK_KIND } from "../line-webhook/talk-log.ts";
 import type { TalkLogMessage } from "../line-webhook/types.ts";
 
-export const CHAT_HANDOFF_HEADER = "【このまま送信してください】事故なびのチャットの続き";
-// Same order as the text the widget prepares. The number comes last: its length is fixed,
-// so a name or phone number typed at the end of the message can be told apart from it.
+// First line of the text the widget prepares. Only the title identifies it: the request in
+// front of it may be reworded, and some people delete it before they send the message.
+export const CHAT_HANDOFF_REQUEST = "【最後にお名前と電話番号を書いて送信してください】";
+export const CHAT_HANDOFF_TITLE = "事故なびのチャットの続き";
+// Same order as in the prepared text.
 export const CHAT_HANDOFF_FIELDS = {
   inquiry_type: "相談内容",
   accident_situation: "事故の状況",
@@ -13,6 +15,10 @@ export const CHAT_HANDOFF_FIELDS = {
   address: "希望エリア",
   receipt: "受付番号",
 } as const;
+// The last line, left blank for the sender. Anything written there is the sender's own words.
+export const CHAT_HANDOFF_CONTACT = "お名前と電話番号";
+// The extraction prompt takes this many characters.
+export const EXTRACTION_CHARS = 2000;
 
 type Message = Pick<TalkLogMessage, "text" | "role" | "kind">;
 type Field = keyof typeof CHAT_HANDOFF_FIELDS;
@@ -20,24 +26,24 @@ const fields = Object.keys(CHAT_HANDOFF_FIELDS) as Field[];
 const RECEIPT = "[CcＣｃ][-－][0-9A-Fa-f０-９Ａ-Ｆａ-ｆ]{8}";
 const receiptStart = new RegExp(`^${RECEIPT}`, "u");
 const receiptField = new RegExp(`${CHAT_HANDOFF_FIELDS.receipt}[：:][ 　]*${RECEIPT}`, "gu");
-const headerLine = new RegExp(`^[^\\S\\r\\n\\u2028\\u2029]*${CHAT_HANDOFF_HEADER}`, "mu");
-const beforeLabel = new RegExp(`(?=(?:${Object.values(CHAT_HANDOFF_FIELDS).join("|")})[：:])`, "u");
+const label = `(?:${[...Object.values(CHAT_HANDOFF_FIELDS), CHAT_HANDOFF_CONTACT].join("|")})[：:]`;
+const anyLabel = new RegExp(label, "u");
+const beforeLabel = new RegExp(`(?=${label})`, "u");
+const heading = new RegExp(`(?:${CHAT_HANDOFF_REQUEST}\\s*)?${CHAT_HANDOFF_TITLE}`, "gu");
+const contactLabel = new RegExp(`^\\s*${CHAT_HANDOFF_CONTACT}[：:]`, "u");
+const blankContact = new RegExp(`${CHAT_HANDOFF_CONTACT}[：:][^\\S\\r\\n\\u2028\\u2029]*$`, "gmu");
 const lines = (text: string) => text.split(/\r\n?|\n|\u2028|\u2029/);
 const joinLines = (parts: string[]) =>
   parts.flatMap(lines).map((line) => line.trim()).filter(Boolean).join("\n");
 
-function headerIndex(text: string): number {
-  if (typeof text !== "string") return -1;
-  const line = headerLine.exec(text);
-  if (line) return text.indexOf(CHAT_HANDOFF_HEADER, line.index);
-  // Something was typed in front of the header. Require the number after it, so that
-  // quoting the header alone is not taken for a handoff.
-  const at = text.indexOf(CHAT_HANDOFF_HEADER);
-  return at >= 0 && text.slice(at).search(receiptField) >= 0 ? at : -1;
+// Quoting the title alone is no handoff: at least one line of the prepared text must follow.
+function titleIndex(text: string): number {
+  const at = typeof text === "string" ? text.indexOf(CHAT_HANDOFF_TITLE) : -1;
+  return at >= 0 && anyLabel.test(text.slice(at)) ? at : -1;
 }
 
 export function isChatHandoff(text: string): boolean {
-  return headerIndex(text) >= 0;
+  return titleIndex(text) >= 0;
 }
 
 function readField(line: string) {
@@ -77,9 +83,9 @@ function splitHandoffArea(address: string) {
 }
 
 export function parseChatHandoff(text: string) {
-  const at = headerIndex(text);
-  const before = at < 0 ? "" : text.slice(0, at);
-  const after = at < 0 ? text : text.slice(at + CHAT_HANDOFF_HEADER.length);
+  const at = titleIndex(text);
+  const before = at < 0 ? "" : text.slice(0, at + CHAT_HANDOFF_TITLE.length).replace(heading, "");
+  const after = at < 0 ? text : text.slice(at + CHAT_HANDOFF_TITLE.length);
   const values: Record<Field, string> = {
     inquiry_type: "",
     accident_situation: "",
@@ -94,7 +100,7 @@ export function parseChatHandoff(text: string) {
     const field = readField(line);
     if (field && !field.value) continue;
     if (!field || values[field.key]) {
-      extra.push(line);
+      extra.push(line.replace(contactLabel, ""));
       continue;
     }
     const read = field.key === "receipt"
@@ -126,16 +132,28 @@ function isConsultation(message: Message): boolean {
   return message?.role === "user" && message.kind !== FORM_FALLBACK_KIND;
 }
 
-// Every word the sender typed reaches the AI; only the header and the number are taken out.
+// The AI reads what the sender answered and wrote, without the heading, the number and a
+// contact line that was left blank.
 export function extractionText(messages: Message[]): string {
-  return messages.filter(isConsultation).map(({ text }) =>
+  const sent = messages.filter(isConsultation).map(({ text }) => text);
+  if (!sent.some(isChatHandoff)) return sent.join("\n");
+  const read = sent.map((text) =>
     isChatHandoff(text)
-      ? joinLines([text.replaceAll(CHAT_HANDOFF_HEADER, "\n").replace(receiptField, "\n")])
+      ? joinLines([
+        text.replace(heading, "\n").replace(receiptField, "\n").replace(blankContact, "\n"),
+      ])
       : text
   ).join("\n");
+  // The contact line comes last: a talk that is too long loses its oldest words, not its newest.
+  return read.slice(-EXTRACTION_CHARS).replace(/^[\uDC00-\uDFFF]/, "");
 }
 
-export function messageHandoff(message: Message): ChatHandoff | null {
+/** Whether a line has enough digits for a phone number, however they are written. */
+export function mayHoldPhone(text: string): boolean {
+  return lines(text.normalize("NFKC")).some((line) => line.replace(/\D/g, "").length >= 9);
+}
+
+function messageHandoff(message: Message): ChatHandoff | null {
   return isConsultation(message) && isChatHandoff(message.text)
     ? parseChatHandoff(message.text)
     : null;

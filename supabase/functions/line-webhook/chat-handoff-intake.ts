@@ -1,14 +1,15 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { messageHandoff, parseChatHandoff } from "../_shared/chat-handoff.ts";
+import { parseChatHandoff } from "../_shared/chat-handoff.ts";
 import {
   isOverIdentifiedLimit,
   LINE_CHAT_HANDOFF_LIMITS,
 } from "../_shared/public-entry-guard.ts";
-import { chatHandoffFlex, replyLineMessages } from "./line-reply.ts";
+import { CONTACT_REQUEST_FLEX, HANDOFF_RECEIVED_FLEX, replyLineMessages } from "./line-reply.ts";
 import { postStaffNotice } from "./staff-notice.ts";
 import { findTalkLog } from "./talk-log.ts";
 import type { TalkLogMessage } from "./types.ts";
 
+export const REPLY_TIMEOUT_MS = 10_000;
 const NOTICE_TIMEOUT_MS = 10_000;
 
 /**
@@ -40,6 +41,18 @@ export async function findOrOpenLog(
   return { data: null, stored: false };
 }
 
+// Stands in for the name and the number in the staff e-mail, which never carries what was typed.
+const CONTACT_IN_NOTICE = {
+  /** No phone number in the talk yet: the reply asks for both. */
+  missing: "（自動返信で確認中）",
+  /** The details may be in the talk, but they could not be read or stored: the reply asks, too. */
+  unclear: "（LINEのトークを確認）",
+  /** Both were found, but this message did not register the patient. */
+  complete: "（LINEのトークを確認）",
+  registered: "（CRMに登録済み）",
+} as const;
+export type HandoffState = keyof typeof CONTACT_IN_NOTICE;
+
 /**
  * Tells the sender and then the staff that the answers arrived. Call it only after trying to
  * store them, so that a slow reply or mail server cannot cost the consultation.
@@ -53,18 +66,18 @@ export async function acknowledgeChatHandoff(input: {
   replyToken?: string;
   text: string;
   messages: TalkLogMessage[];
-  registered: boolean;
+  state: HandoffState;
 }): Promise<void> {
+  const { state } = input;
   if (input.replyToken) {
+    const asks = state === "missing" || state === "unclear";
     await replyLineMessages(input.channelAccessToken, input.replyToken, [
-      chatHandoffFlex(input.registered),
-    ]);
+      asks ? CONTACT_REQUEST_FLEX : HANDOFF_RECEIVED_FLEX,
+    ], REPLY_TIMEOUT_MS);
   }
 
-  const handoff = parseChatHandoff(input.text);
-  const copies = input.messages.filter((message) =>
-    handoff.receipt && messageHandoff(message)?.receipt === handoff.receipt
-  );
+  // The same text sent again. With a name or number added to it, the staff should hear of it.
+  const copies = input.messages.filter((message) => message?.text === input.text);
   if (copies.length > 1) return;
 
   // The limit only protects the staff mailbox. A broken counter must not hide a consultation.
@@ -78,12 +91,12 @@ export async function acknowledgeChatHandoff(input: {
   });
   if (overLimit) return;
 
-  const contact = input.registered ? "（CRMに登録済み）" : "（LINEで確認中）";
+  const handoff = parseChatHandoff(input.text);
   const sent = await postStaffNotice({
     source: "line",
     type: "chat_handoff",
-    name: contact,
-    phone: contact,
+    name: CONTACT_IN_NOTICE[state],
+    phone: CONTACT_IN_NOTICE[state],
     area: handoff.pref + handoff.area,
     accident_date: handoff.accident_date,
     inquiry_type: handoff.inquiry_type,

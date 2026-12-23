@@ -37,6 +37,7 @@ export function sanitizeKana(v: string): string {
 export async function resolveNameKana(
   apiKey: string,
   name: string,
+  timeoutMs?: number,
 ): Promise<ResolvedName> {
   if (!name) return { nameKana: "", nameKanji: "", kanaPredicted: false };
 
@@ -55,6 +56,7 @@ ${name}`,
       {
         maxOutputTokens: 32,
         parseJson: false,
+        timeoutMs,
       },
     );
 
