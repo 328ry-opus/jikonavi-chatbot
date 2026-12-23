@@ -68,3 +68,12 @@ test("form pages that set the label-off meta never auto-open", () => {
   assert.match(source, /const labelOff = document\.querySelector\('meta\[name="jikonavi-chat-label"\]\[content="off"\]'\) !== null;/u);
   assert.match(source, /if \(window\.innerWidth <= 480 && !labelOff\) \{/u);
 });
+
+test("choices scroll on low phone screens, every step opens at its top and errors come into view", () => {
+  assert.match(mobileBlock, /\.jn-options-container \{ overflow: hidden auto; \}/u);
+  const clear = source.match(/  function clearOptions\(\) \{[\s\S]*?\n  \}/u)[0];
+  assert.match(clear, /optionsContainer\.innerHTML = '';[\s\S]*optionsContainer\.scrollTop = 0;/u);
+  assert.equal(source.split("optionsContainer.innerHTML = ''").length - 1, 1);
+  const invalid = source.slice(source.indexOf("if (!valid) {"), source.indexOf("// Save form data"));
+  assert.match(invalid, /if \(above > 0\) optionsContainer\.scrollTop -= above;\s*return;/u);
+});

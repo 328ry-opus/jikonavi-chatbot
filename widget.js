@@ -317,6 +317,8 @@
         padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
       }
       .jn-input { font-size: 16px; }
+      /* On a low screen or with enlarged text, scroll to the buttons that used to be cut off. */
+      .jn-options-container { overflow: hidden auto; }
       /* 11/6: larger choices on phones (about 46px tall, above the 44px tap-target guideline). */
       .jn-options { gap: 8px; }
       .jn-option-btn { font-size: 15px; padding: 12px 16px; border-radius: 12px; line-height: 1.45; }
@@ -522,7 +524,7 @@
   }
 
   function showOptions(options, phoneNumber) {
-    optionsContainer.innerHTML = '';
+    clearOptions();
     const wrapper = document.createElement('div');
     wrapper.className = 'jn-options';
 
@@ -550,6 +552,8 @@
 
   function clearOptions() {
     optionsContainer.innerHTML = '';
+    // Otherwise the next step would open as far down as this one was scrolled.
+    optionsContainer.scrollTop = 0;
   }
 
   function escapeHtml(str) {
@@ -742,7 +746,7 @@
   }
 
   function renderMultiFieldForm(node) {
-    optionsContainer.innerHTML = '';
+    clearOptions();
     const form = document.createElement('div');
     form.className = 'jn-form';
     const formState = {};
@@ -961,7 +965,13 @@
         }
       });
 
-      if (!valid) return;
+      if (!valid) {
+        // On a low screen the first message can be above the part that is scrolled into view.
+        const first = [...form.querySelectorAll('.jn-form-error')].find(el => el.style.display === 'block');
+        const above = optionsContainer.getBoundingClientRect().top - first.parentElement.getBoundingClientRect().top;
+        if (above > 0) optionsContainer.scrollTop -= above;
+        return;
+      }
 
       // Save form data
       Object.entries(formState).forEach(([key, val]) => {
@@ -1000,7 +1010,7 @@
     btn.className = 'jn-back-btn';
     btn.textContent = '← 入力をやり直す';
     btn.addEventListener('click', () => goBack());
-    optionsContainer.innerHTML = '';
+    clearOptions();
     optionsContainer.appendChild(btn);
     scrollToBottom();
   }
