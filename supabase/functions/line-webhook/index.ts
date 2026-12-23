@@ -12,7 +12,7 @@ import {
 import { isMedicineFallback } from "../_shared/site-form-fallback.ts";
 import { extractionText, isChatHandoff, latestChatHandoff } from "../_shared/chat-handoff.ts";
 import { linkChatHandoff } from "../_shared/chat-handoff-link.ts";
-import { acknowledgeChatHandoff, openLogWithHandoff } from "./chat-handoff-intake.ts";
+import { acknowledgeChatHandoff, findOrOpenLog } from "./chat-handoff-intake.ts";
 
 import { timingSafeEqual } from "../_shared/auth-utils.ts";
 import {
@@ -24,7 +24,12 @@ import { replyFormGuidance } from "./line-reply.ts";
 import { handleMedicineFallback } from "./medicine-fallback.ts";
 import { registerPatient, tryExtractPatientInfo } from "./patient-intake.ts";
 import { notifyStaff } from "./staff-notice.ts";
-import { appendLineMessageToLog, isFallbackOnlyLog, messagesWith } from "./talk-log.ts";
+import {
+  appendLineMessageToLog,
+  findTalkLog,
+  isFallbackOnlyLog,
+  messagesWith,
+} from "./talk-log.ts";
 import type { LineWebhookPayload, TalkLogMessage } from "./types.ts";
 
 const CORS_HEADERS = {
@@ -157,8 +162,9 @@ serve(async (req) => {
       // Answers carried over from the site chat take the ordinary path below. The text is
       // stored first; only then are the sender and the staff told that it arrived.
       const chatHandoff = isChatHandoff(text);
-      const openedLog = chatHandoff &&
-        await openLogWithHandoff(supabase, userId, { text, timestamp, role: "user" });
+      const handoffLog = chatHandoff
+        ? await findOrOpenLog(supabase, userId, { text, timestamp, role: "user" })
+        : null;
       const acknowledge = (messages: TalkLogMessage[], registered = false) =>
         acknowledgeChatHandoff({
           supabase,
@@ -172,13 +178,7 @@ serve(async (req) => {
         });
 
       // ── Atomic upsert: claim or get existing log for this user ──
-      const { data: existing } = await supabase
-        .from("line_message_log")
-        .select("id, patient_id, status, messages")
-        .eq("line_user_id", userId)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      const { data: existing } = handoffLog ?? await findTalkLog(supabase, userId);
 
       if (chatHandoff && !existing) {
         // No log could be written or read: the staff notice is the only trace left.
@@ -264,11 +264,11 @@ serve(async (req) => {
           timestamp,
           role: "user",
         };
-        const appended = openedLog
+        const appended = handoffLog?.stored
           ? existing
           : await appendLineMessageToLog(supabase, existing.id, lineMessage);
         const messages = messagesWith(lineMessage, appended, existing.messages);
-        if (chatHandoff) await acknowledge(openedLog ? [lineMessage] : messages);
+        if (chatHandoff) await acknowledge(messages);
         if (!appended) continue;
 
         // A log that so far holds only pasted applications was never greeted:

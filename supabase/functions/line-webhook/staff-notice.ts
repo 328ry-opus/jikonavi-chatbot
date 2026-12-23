@@ -27,7 +27,7 @@ export async function notifyStaff(
 }
 
 // With a timeout the answer is also read: the receiver returns 200 even when it could not
-// send the e-mail, and says so in `success`.
+// send the e-mail, and only `success: true` means that it did.
 export async function postStaffNotice(
   payload: Record<string, string>,
   timeoutMs?: number,
@@ -58,7 +58,7 @@ export async function postStaffNotice(
     });
     if (!timeoutMs || !res.ok) return res.ok;
     const answer = await res.json().catch(() => null);
-    return answer?.success !== false;
+    return answer?.success === true;
   } catch (e) {
     const errorMessage = e instanceof Error ? e.message : String(e);
     console.error("GAS notification failed:", errorMessage);

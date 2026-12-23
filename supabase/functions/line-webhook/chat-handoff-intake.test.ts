@@ -50,6 +50,9 @@ async function receive(options: {
   brokenCounter?: boolean;
   // Another message from the same person opened the log just before this one did.
   openedMeanwhile?: TalkLogMessage[];
+  // Another message moves the log on right after this one opened it.
+  movedOn?: string;
+  failedReads?: number;
   failedAppend?: boolean;
   noDatabase?: boolean;
   noReplyToken?: boolean;
@@ -59,6 +62,7 @@ async function receive(options: {
   result?: ExtractedPatientInfo;
 } = {}) {
   const { text = handoff, status, messages = [], result = { has_enough_info: false } } = options;
+  let failedReads = options.failedReads ?? 0;
   const body = JSON.stringify({ events: [{
     type: "message", message: { type: "text", text }, timestamp: 1, source: { userId: "U-test" },
     webhookEventId: "event-1", replyToken: options.noReplyToken ? undefined : "test",
@@ -91,8 +95,12 @@ async function receive(options: {
         }
         order.push("insert");
         Object.assign(log, opArgs(q, "insert")![0]);
+        const opened = structuredClone(log);
+        if (options.movedOn) log.status = options.movedOn;
+        return { data: opened };
       }
       if (hasOp(q, "update")) Object.assign(log, opArgs(q, "update")![0]);
+      else if (failedReads-- > 0) return { error: { message: handoff } };
       if (hasOp(q, "select")) return { data: log.status ? structuredClone(log) : null };
     }
     if (q.from === "patients") {
@@ -122,7 +130,7 @@ async function receive(options: {
               if (options.failedReply) throw new Error("offline");
             } else if (call.url.endsWith("/notice")) {
               order.push("notice");
-              if (options.noticeAnswer) return options.noticeAnswer();
+              return options.noticeAnswer?.() ?? Response.json({ success: true });
             } else {
               order.push("ai");
               return geminiAnswer(JSON.stringify(result));
@@ -223,6 +231,25 @@ Deno.test("two deliveries at once: the second joins the log the first one opened
   assertEquals(joined.patient?.injury_part, "首・肩、腰・背中");
 });
 
+Deno.test("a first-time sender's answers survive reads that fail and a log that moves on at once", async () => {
+  for (const failedReads of [1, 2]) {
+    const r = await receive({ failedReads });
+    assertEquals(r.order, ["insert", "reply", "notice", "ai"]);
+    assertEquals(r.log.messages, [user(handoff)]);
+    assertEquals(r.errors, Array(failedReads).fill("handoff_log_read"));
+  }
+  for (const [status, read] of [["collecting", ["ai"]], ["registered", []], ["registering", []]] as const) {
+    const r = await receive({ failedReads: 1, status });
+    assertEquals(r.order, ["append", "reply", "notice", ...read]);
+    assertEquals(r.log.messages.map((line) => line.text), [handoff]);
+  }
+  for (const movedOn of ["registering", "registered"]) {
+    const r = await receive({ movedOn });
+    assertEquals(r.order, ["insert", "reply", "notice", "ai"]);
+    assertEquals([r.log.status, r.log.messages], [movedOn, [user(handoff)]]);
+  }
+});
+
 Deno.test("registered users get the short card, a notice and the original follow-up", async () => {
   const r = await receive({ status: "registered" });
   assertEquals(r.order, ["append", "reply", "notice"]);
@@ -264,14 +291,14 @@ Deno.test("a reply or notice that fails cannot undo what was stored, and leaves 
     () => { throw new DOMException("Signal timed out.", "TimeoutError"); },
     () => new Response("{}", { status: 500 }),
     () => Response.json({ success: false, error: "Unauthorized" }),
+    () => Response.json({}),
+    () => new Response("<html>ログインしてください</html>"),
   ]) {
     const r = await receive({ noticeAnswer });
     assertEquals(r.order, ["insert", "reply", "notice", "ai"]);
     assertEquals(r.errors.at(-1), "handoff_notice");
   }
-  for (const noticeAnswer of [() => Response.json({ success: true }), () => new Response("ok")]) {
-    assertEquals((await receive({ noticeAnswer })).errors, []);
-  }
+  assertEquals((await receive()).errors, []);
 });
 
 Deno.test("when the text cannot be stored, the sender and the staff are still told", async () => {
@@ -318,7 +345,7 @@ Deno.test("registration uses the last handoff, leaves parsed_data intact and sur
   }]);
 });
 
-Deno.test("what the person writes around or after the answers is quoted in the patient notes", async () => {
+Deno.test("what the person writes before, around or after the answers is quoted in the patient notes", async () => {
   const quoted = (r: { patient?: Record<string, unknown> }) =>
     String(r.patient?.notes).split("\n").filter((line) => line.startsWith("LINEで本人が書いた文"));
   const typed = await receive({ text: handoff + " テスト 00000000000", result: info });
@@ -330,11 +357,15 @@ Deno.test("what the person writes around or after the answers is quoted in the p
     messages: [user("最初の文"), user(handoff), user("事故は19日でした。\n吐き気もあります"), pasted],
   });
   assertEquals(quoted(corrected), [
-    "LINEで本人が書いた文: 事故は19日でした。／吐き気もあります／テスト／00000000000",
+    "LINEで本人が書いた文: 最初の文／事故は19日でした。／吐き気もあります／テスト／00000000000",
   ]);
   assertEquals(corrected.patient?.accident_date, "2026-12-20");
-  const long = await receive({ text: "あ".repeat(501), status: "collecting", messages: [user(handoff)], result: info });
-  assertEquals(quoted(long), ["LINEで本人が書いた文: " + "あ".repeat(500) + "…（続きはLINEのトークにあります）"]);
+  const long = await receive({
+    text: "19日でした" + "あ".repeat(494), status: "collecting", messages: [user("最初の文"), user(handoff)], result: info,
+  });
+  assertEquals(quoted(long), [
+    "LINEで本人が書いた文: （前の文はLINEのトークにあります）…19日でした" + "あ".repeat(494),
+  ]);
   assertEquals(quoted(await receive({ result: info })), []);
 });
 

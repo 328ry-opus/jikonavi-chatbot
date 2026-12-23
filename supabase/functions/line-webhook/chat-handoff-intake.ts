@@ -6,33 +6,38 @@ import {
 } from "../_shared/public-entry-guard.ts";
 import { chatHandoffFlex, replyLineMessages } from "./line-reply.ts";
 import { postStaffNotice } from "./staff-notice.ts";
+import { findTalkLog } from "./talk-log.ts";
 import type { TalkLogMessage } from "./types.ts";
 
 const NOTICE_TIMEOUT_MS = 10_000;
 
 /**
- * Opens the talk log of a first-time sender with the answers already in it.
- * Returns false when there is a log to append to instead, or when nothing could be written.
+ * Finds the talk log a handoff goes into. The log of a first-time sender is opened with the
+ * answers already in it: `stored` says that they need not be appended.
  */
-export async function openLogWithHandoff(
+export async function findOrOpenLog(
   supabase: SupabaseClient,
   userId: string,
   message: TalkLogMessage,
-): Promise<boolean> {
-  const { data, error } = await supabase.from("line_message_log")
-    .select("id")
-    .eq("line_user_id", userId)
-    .limit(1)
-    .maybeSingle();
-  if (error || data) return false;
-  const { error: insertError } = await supabase.from("line_message_log").insert({
-    line_user_id: userId,
-    status: "collecting",
-    messages: [message],
-  });
-  // Another message from the same person can open the log first (unique index).
-  if (insertError) console.error("handoff_log_insert");
-  return !insertError;
+) {
+  // Look again when a read fails, or when another message from the same person opens the log
+  // first (unique index). The answers must not get lost over either.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: found, error } = await findTalkLog(supabase, userId);
+    if (found) return { data: found, stored: false };
+    if (error) {
+      console.error("handoff_log_read");
+      continue;
+    }
+    const { data: opened } = await supabase.from("line_message_log").insert({
+      line_user_id: userId,
+      status: "collecting",
+      messages: [message],
+    }).select("id, patient_id, status, messages").single();
+    if (opened) return { data: opened, stored: true };
+    console.error("handoff_log_insert");
+  }
+  return { data: null, stored: false };
 }
 
 /**

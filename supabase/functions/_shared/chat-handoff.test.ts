@@ -158,19 +158,19 @@ Deno.test("extraction matches the original allText from 0b23496 byte for byte wi
   }
 });
 
-Deno.test("the latest answers come with everything the person wrote after them", () => {
+Deno.test("the latest answers come with everything else the person wrote, in order", () => {
   const messages = [
-    message("前の文"), message(header + "\n受付番号：C-12345678\n相談内容：相談"),
+    message("前の文"), message(header + "\n受付番号：C-12345678\n相談内容：相談\n手もしびれます"),
     message("こんにちは\r\n  " + header + "\r\n受付番号:C-11111111\r\n希望エリア：東京都"),
     message(header, "assistant"), message("申請", "user", "form_fallback"),
     message("事故は19日でした\r\n\r\n吐き気もあります"), message("追加"),
   ];
   assertEquals(extractionText(messages), [
-    "前の文", "相談内容：相談", "こんにちは", "希望エリア：東京都", "事故は19日でした\r\n\r\n吐き気もあります", "追加",
+    "前の文", "相談内容：相談", "手もしびれます", "こんにちは", "希望エリア：東京都", "事故は19日でした\r\n\r\n吐き気もあります", "追加",
   ].join("\n"));
   assertEquals(latestChatHandoff(messages), {
     ...empty, pref: "東京都", receipt: "C-11111111",
-    extra: "こんにちは\n事故は19日でした\n吐き気もあります\n追加",
+    extra: "前の文\n手もしびれます\nこんにちは\n事故は19日でした\n吐き気もあります\n追加",
   });
   for (const odd of [null, "", { text: header }]) assertEquals(latestChatHandoff(odd as never), null);
 });

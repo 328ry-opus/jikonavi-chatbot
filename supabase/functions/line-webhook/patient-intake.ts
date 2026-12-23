@@ -65,11 +65,11 @@ ${sanitizedText}
 }
 
 // Quoted as written: a date or symptom corrected in LINE must reach the staff, while the
-// chat answers stay in their own fields.
+// chat answers stay in their own fields. The newest part is kept, corrections come last.
 function oneLine(text: string): string {
   const joined = Array.from(text.replaceAll("\n", "／"));
   return joined.length > 500
-    ? joined.slice(0, 500).join("") + "…（続きはLINEのトークにあります）"
+    ? "（前の文はLINEのトークにあります）…" + joined.slice(-500).join("")
     : joined.join("");
 }
 

@@ -141,14 +141,12 @@ export function messageHandoff(message: Message): ChatHandoff | null {
     : null;
 }
 
-/** The answers sent last. `extra` also holds everything the person wrote in LINE after them. */
+/** The answers sent last. `extra` holds everything else the person wrote in the same talk. */
 export function latestChatHandoff(messages: Message[]): ChatHandoff | null {
   if (!Array.isArray(messages)) return null;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const handoff = messageHandoff(messages[i]);
-    if (!handoff) continue;
-    const later = messages.slice(i + 1).filter(isConsultation).map(({ text }) => text);
-    return { ...handoff, extra: joinLines([handoff.extra, ...later]) };
-  }
-  return null;
+  const sent = messages.filter(isConsultation)
+    .map((message) => ({ text: message.text, handoff: messageHandoff(message) }));
+  const latest = sent.findLast(({ handoff }) => handoff)?.handoff;
+  if (!latest) return null;
+  return { ...latest, extra: joinLines(sent.map(({ text, handoff }) => handoff?.extra ?? text)) };
 }
