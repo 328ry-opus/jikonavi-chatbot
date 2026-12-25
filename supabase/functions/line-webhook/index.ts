@@ -10,6 +10,19 @@ import {
   LINE_TALK_AI_LIMITS,
 } from "../_shared/public-entry-guard.ts";
 import { isMedicineFallback } from "../_shared/site-form-fallback.ts";
+import {
+  extractionText,
+  isChatHandoff,
+  latestChatHandoff,
+  mayHoldPhone,
+} from "../_shared/chat-handoff.ts";
+import { linkChatHandoff } from "../_shared/chat-handoff-link.ts";
+import {
+  acknowledgeChatHandoff,
+  findOrOpenLog,
+  type HandoffState,
+  REPLY_TIMEOUT_MS,
+} from "./chat-handoff-intake.ts";
 
 import { timingSafeEqual } from "../_shared/auth-utils.ts";
 import {
@@ -17,14 +30,15 @@ import {
   normalizeEventId,
   recordLineFollowup,
 } from "../_shared/line-followup.ts";
-import { replyFormGuidance } from "./line-reply.ts";
+import { HANDOFF_RECEIVED_FLEX, replyFormGuidance, replyLineMessages } from "./line-reply.ts";
 import { handleMedicineFallback } from "./medicine-fallback.ts";
-import { registerPatient, tryExtractPatientInfo } from "./patient-intake.ts";
+import { HANDOFF_AI_TIMEOUT_MS, registerPatient, tryExtractPatientInfo } from "./patient-intake.ts";
 import { notifyStaff } from "./staff-notice.ts";
 import {
   appendLineMessageToLog,
-  FORM_FALLBACK_KIND,
+  findTalkLog,
   isFallbackOnlyLog,
+  messagesWith,
 } from "./talk-log.ts";
 import type { LineWebhookPayload, TalkLogMessage } from "./types.ts";
 
@@ -155,14 +169,32 @@ serve(async (req) => {
         continue;
       }
 
+      // Answers carried over from the site chat take the ordinary path below. The text is
+      // stored first; then the sender and the staff are told once that it arrived.
+      const chatHandoff = isChatHandoff(text);
+      const handoffLog = chatHandoff
+        ? await findOrOpenLog(supabase, userId, { text, timestamp, role: "user" })
+        : null;
+      const acknowledge = (messages: TalkLogMessage[], state: HandoffState) =>
+        acknowledgeChatHandoff({
+          supabase,
+          userId,
+          pepper: supabaseKey,
+          channelAccessToken,
+          replyToken: event.replyToken,
+          text,
+          messages,
+          state,
+        });
+
       // ── Atomic upsert: claim or get existing log for this user ──
-      const { data: existing } = await supabase
-        .from("line_message_log")
-        .select("id, patient_id, status, messages")
-        .eq("line_user_id", userId)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      const { data: existing } = handoffLog ?? await findTalkLog(supabase, userId);
+
+      if (chatHandoff && !existing) {
+        // No log could be written or read: the staff notice is the only trace left.
+        await acknowledge([], "unclear");
+        continue;
+      }
 
       if (existing?.status === "registered") {
         // Already registered — append message to log AND to patient notes.
@@ -181,6 +213,9 @@ serve(async (req) => {
             : {}),
         };
         const appended = await appendLineMessageToLog(supabase, existing.id, lineMessage);
+        if (chatHandoff) {
+          await acknowledge(messagesWith(lineMessage, appended, existing.messages), "registered");
+        }
         if (!appended) continue;
 
         // Append to patient notes so staff can see follow-up messages. When the
@@ -220,6 +255,11 @@ serve(async (req) => {
       }
 
       if (existing?.status === "registering") {
+        if (chatHandoff) {
+          const lineMessage = { text, timestamp, role: "user" };
+          const appended = await appendLineMessageToLog(supabase, existing.id, lineMessage);
+          await acknowledge(messagesWith(lineMessage, appended, existing.messages), "received");
+        }
         // Another instance is currently processing — skip to avoid duplicates
         console.log(
           `User ${userId} is being registered by another instance, skipping`,
@@ -234,76 +274,115 @@ serve(async (req) => {
           timestamp,
           role: "user",
         };
-        const appended = await appendLineMessageToLog(supabase, existing.id, lineMessage);
-        if (!appended) continue;
-        const messages = Array.isArray(appended.messages)
-          ? appended.messages
-          : [...(existing.messages || []), lineMessage];
+        const appended = handoffLog?.stored
+          ? existing
+          : await appendLineMessageToLog(supabase, existing.id, lineMessage);
+        const messages = messagesWith(lineMessage, appended, existing.messages);
+        const allText = extractionText(messages);
+        const handoff = latestChatHandoff(messages);
+        // Nobody is registered without a phone number, so a handoff without one is answered at
+        // once. With one, only the AI can tell whether the name is there too: the sender and
+        // the staff then hear once, after it has looked.
+        const answerLater = chatHandoff && !!appended && mayHoldPhone(allText);
+        // Our reply to a handoff asks for a name and a number. Whoever then sends a number must
+        // not be met with silence: not when something fails, nor when the AI finds no name.
+        const contactSent = !chatHandoff && !!handoff && mayHoldPhone(allText);
+        if (chatHandoff && !answerLater) {
+          await acknowledge(messages, appended ? "missing" : "unclear");
+        }
+        if (!appended) {
+          if (contactSent) await acknowledge(messages, "received");
+          continue;
+        }
 
         // A log that so far holds only pasted applications was never greeted:
         // this is the person's first consultation message, so guide them to
         // the form exactly as a new user would be.
-        if (event.replyToken && isFallbackOnlyLog(existing.messages)) {
+        if (event.replyToken && isFallbackOnlyLog(existing.messages) && !chatHandoff) {
           await replyFormGuidance(channelAccessToken, event.replyToken);
         }
 
-        // Try to extract patient info from accumulated messages. Past the limit the
-        // message stays in the log for staff, and only the paid AI call is skipped.
-        const overAiLimit = apiKey && await isOverIdentifiedLimit({
-          consume: (args) => supabase.rpc("consume_public_entry_limit", args),
-          subject: userId,
-          scope: "line_talk",
-          limits: LINE_TALK_AI_LIMITS,
-          pepper: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
-        });
-        if (apiKey && !overAiLimit) {
-          const allText = messages.filter((m: TalkLogMessage) =>
-            m.role === "user" && m.kind !== FORM_FALLBACK_KIND
-          ).map((m: TalkLogMessage) => m.text).join("\n");
-          const result = await tryExtractPatientInfo(apiKey, allText);
+        // What the sender and the staff are told at the end. It stays set whatever fails, an
+        // exception included; null means that there is nothing to tell.
+        let state: HandoffState | null = answerLater ? "unclear" : contactSent ? "received" : null;
+        try {
+          // Try to extract patient info from accumulated messages. Past the limit the
+          // message stays in the log for staff, and only the paid AI call is skipped.
+          const overAiLimit = apiKey && await isOverIdentifiedLimit({
+            consume: (args) => supabase.rpc("consume_public_entry_limit", args),
+            subject: userId,
+            scope: "line_talk",
+            limits: LINE_TALK_AI_LIMITS,
+            pepper: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+          });
+          if (apiKey && !overAiLimit) {
+            const result = await tryExtractPatientInfo(
+              apiKey,
+              allText,
+              handoff ? HANDOFF_AI_TIMEOUT_MS : undefined,
+            );
 
-          if (
-            result && result.has_enough_info === true && result.patient_name &&
-            result.phone
-          ) {
-            // Claim: set status to 'registering' atomically
-            const { data: claimed } = await supabase.from("line_message_log")
-              .update({
-                status: "registering",
-                updated_at: new Date().toISOString(),
-              })
-              .eq("id", existing.id)
-              .eq("status", "collecting")
-              .select("id")
-              .maybeSingle();
-
-            if (claimed) {
-              const patientId = await registerPatient(
-                supabase,
-                apiKey,
-                result,
-                userId,
-              );
-              if (patientId) {
-                await supabase.from("line_message_log").update({
-                  status: "registered",
-                  patient_id: patientId,
-                  parsed_data: result,
+            if (
+              result && result.has_enough_info === true && result.patient_name &&
+              result.phone
+            ) {
+              if (answerLater) state = "received";
+              // Claim: set status to 'registering' atomically
+              const { data: claimed, error: claimError } = await supabase.from("line_message_log")
+                .update({
+                  status: "registering",
                   updated_at: new Date().toISOString(),
-                }).eq("id", existing.id);
-                console.log(
-                  `Registered patient ${patientId} from LINE user ${userId}`,
+                })
+                .eq("id", existing.id)
+                .eq("status", "collecting")
+                .select("id")
+                .maybeSingle();
+
+              if (claimed) {
+                const patientId = await registerPatient(
+                  supabase,
+                  apiKey,
+                  result,
+                  userId,
+                  handoff,
                 );
-                await notifyStaff(result, patientId);
-              } else {
-                // Registration failed — revert to collecting
-                await supabase.from("line_message_log").update({
-                  status: "collecting",
-                  updated_at: new Date().toISOString(),
-                }).eq("id", existing.id);
+                if (patientId) {
+                  state = null;
+                  await supabase.from("line_message_log").update({
+                    status: "registered",
+                    patient_id: patientId,
+                    parsed_data: result,
+                    updated_at: new Date().toISOString(),
+                  }).eq("id", existing.id);
+                  console.log(
+                    `Registered patient ${patientId} from LINE user ${userId}`,
+                  );
+                  // They were asked for both, so tell them that both arrived.
+                  if (handoff && event.replyToken && (answerLater || !chatHandoff)) {
+                    await replyLineMessages(channelAccessToken, event.replyToken, [
+                      HANDOFF_RECEIVED_FLEX,
+                    ], REPLY_TIMEOUT_MS);
+                  }
+                  await notifyStaff(result, patientId, handoff);
+                  if (handoff?.receipt) await linkChatHandoff(supabase, handoff.receipt, patientId);
+                } else {
+                  // Registration failed — revert to collecting
+                  await supabase.from("line_message_log").update({
+                    status: "collecting",
+                    updated_at: new Date().toISOString(),
+                  }).eq("id", existing.id);
+                }
+              } else if (contactSent && !claimError) {
+                // Another message from the same person is registering and answers for itself.
+                state = null;
               }
+            } else if (contactSent && result && !mayHoldPhone(text)) {
+              // Read, but still incomplete: the staff heard of the number when it came.
+              state = null;
             }
           }
+        } finally {
+          if (state) await acknowledge(messages, state);
         }
         continue;
       }

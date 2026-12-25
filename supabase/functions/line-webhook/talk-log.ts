@@ -14,6 +14,17 @@ export function isFallbackOnlyLog(messages: unknown): boolean {
     );
 }
 
+/** The newest talk log of this LINE user. */
+export function findTalkLog(supabase: SupabaseClient, userId: string) {
+  return supabase
+    .from("line_message_log")
+    .select("id, patient_id, status, messages")
+    .eq("line_user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+}
+
 export async function appendLineMessageToLog(
   supabase: SupabaseClient,
   logId: string,
@@ -30,4 +41,14 @@ export async function appendLineMessageToLog(
     return null;
   }
   return data;
+}
+
+/** The whole talk including `message`, also when the append failed or did not return it. */
+export function messagesWith(
+  message: TalkLogMessage,
+  appended: { messages?: unknown } | null,
+  before: unknown,
+): TalkLogMessage[] {
+  if (Array.isArray(appended?.messages)) return appended.messages;
+  return [...(Array.isArray(before) ? before : []), message];
 }
