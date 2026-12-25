@@ -799,7 +799,8 @@
   }
 
   function renderLineOption(option) {
-    if (!option || !/iPhone|iPod|Android/.test(navigator.userAgent)) return null;
+    // Android stays out until the prefilled LINE text is confirmed on a real device.
+    if (!option || !/iPhone|iPod/.test(navigator.userAgent)) return null;
     const text = lineContinueText(state.formData, state.sessionId);
     if (!text) return null;
 

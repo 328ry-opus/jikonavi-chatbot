@@ -116,9 +116,10 @@ function mount(userAgent, sessionId = session, options = option, dataLayer) {
 test("only supported mobile agents with an option and receipt see a native, fixed LINE link", () => {
   assert.doesNotMatch(render, /preventDefault|window\.open|innerHTML/u);
   assert.equal(mount("Macintosh").box, null);
+  assert.equal(mount("Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 Chrome/143.0.0.0 Mobile Safari/537.36").box, null);
   assert.equal(mount("iPhone", "invalid").box, null);
   assert.equal(mount("iPhone", session, null).box, null);
-  for (const ua of ["iPhone", "iPod", "Android"]) {
+  for (const ua of ["iPhone", "iPod"]) {
     const { box, events, window } = mount(ua, session, { ...option, lineId: "ignored", href: "ignored" });
     const [lead, btn, note] = box.children;
     assert.equal(lead.textContent, option.lead);
