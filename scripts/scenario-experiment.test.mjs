@@ -14,7 +14,7 @@ test("line_continue splits visitors equally and only B adds the approved LINE op
   ]);
   const a = await load("scenario.json");
   const b = await load("scenario_line_continue.json");
-  assert.deepEqual(a._meta, { experiment_id: id, variant: "a", scenario_version: "line-continue-draft" });
+  assert.deepEqual(a._meta, { experiment_id: id, variant: "a", scenario_version: "2027-01-05" });
   assert.deepEqual(b, {
     ...a,
     _meta: { ...a._meta, variant: "b" },

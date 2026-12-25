@@ -2,7 +2,7 @@
   "_meta": {
     "experiment_id": "line_continue",
     "variant": "b",
-    "scenario_version": "line-continue-draft"
+    "scenario_version": "2027-01-05"
   },
   "clinic_entry": {
     "greeting": "{clinic}への通院をお考えの方へ\n\n交通事故のケガでの通院なら、事故なびが院への確認や予約を無料でお手伝いします。",
