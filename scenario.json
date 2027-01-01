@@ -1,8 +1,8 @@
 {
   "_meta": {
-    "experiment_id": "privacy_note_all",
+    "experiment_id": "line_continue",
     "variant": "a",
-    "scenario_version": "2026-12-23"
+    "scenario_version": "2027-01-05b"
   },
   "clinic_entry": {
     "greeting": "{clinic}への通院をお考えの方へ\n\n交通事故のケガでの通院なら、事故なびが院への確認や予約を無料でお手伝いします。",
