@@ -2,7 +2,7 @@
   "_meta": {
     "experiment_id": "line_continue",
     "variant": "b",
-    "scenario_version": "2027-01-05"
+    "scenario_version": "2027-01-05b"
   },
   "clinic_entry": {
     "greeting": "{clinic}への通院をお考えの方へ\n\n交通事故のケガでの通院なら、事故なびが院への確認や予約を無料でお手伝いします。",
@@ -195,13 +195,6 @@
     "next": "step3_contact"
   },
   "step3_contact": {
-    "line_option": {
-      "lead": "LINEで相談したい方は",
-      "label": "LINEで続ける",
-      "note": "ここまでの答えは引き継がれます。\nお名前と電話番号は、LINEに書いて送ってください。",
-      "after_note": "LINEが開いたら、メッセージの最後に\nお名前と電話番号を書いて送信してください。\n担当者からご連絡します。",
-      "after_label": "もう一度LINEを開く"
-    },
     "message": "最後にご連絡先を教えてください。【ステップ3/3】",
     "form_type": "multi_field",
     "privacy_note": {

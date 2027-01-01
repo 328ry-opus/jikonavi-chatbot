@@ -85,7 +85,14 @@ test("a receipt requires exactly eight initial hex digits", () => {
 
 const render = source.match(/  function renderLineOption\(option\) \{[\s\S]*?\n  \}/u)[0];
 const lineId = source.match(/lineId: '([^']+)'/u)[1];
-const option = JSON.parse(await readFile(new URL("../scenario_line_continue.json", import.meta.url))).step3_contact.line_option;
+// The button is stopped, so no scenario holds this text now. The widget code stays, and is checked with the text that was live.
+const option = {
+  lead: "LINEで相談したい方は",
+  label: "LINEで続ける",
+  note: "ここまでの答えは引き継がれます。\nお名前と電話番号は、LINEに書いて送ってください。",
+  after_note: "LINEが開いたら、メッセージの最後に\nお名前と電話番号を書いて送信してください。\n担当者からご連絡します。",
+  after_label: "もう一度LINEを開く",
+};
 
 function mount(userAgent, sessionId = session, options = option, dataLayer) {
   const state = Object.freeze({

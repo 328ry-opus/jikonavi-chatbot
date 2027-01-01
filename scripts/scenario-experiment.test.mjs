@@ -5,7 +5,7 @@ import test from "node:test";
 const source = await readFile(new URL("../widget.js", import.meta.url), "utf8");
 const load = async (file) => JSON.parse(await readFile(new URL(`../${file}`, import.meta.url), "utf8"));
 
-test("line_continue splits visitors equally and only B adds the approved LINE option", async () => {
+test("line_continue keeps the equal split, and no arm shows the LINE option while the button is stopped", async () => {
   const id = source.match(/const EXPERIMENT = \{\s*id: '([^']+)'/u)?.[1];
   assert.equal(id, "line_continue");
   const files = [...source.matchAll(/\{ key: '([ab])', weight: ([\d.]+), file: '([^']+)' \}/gu)];
@@ -14,21 +14,9 @@ test("line_continue splits visitors equally and only B adds the approved LINE op
   ]);
   const a = await load("scenario.json");
   const b = await load("scenario_line_continue.json");
-  assert.deepEqual(a._meta, { experiment_id: id, variant: "a", scenario_version: "2027-01-05" });
-  assert.deepEqual(b, {
-    ...a,
-    _meta: { ...a._meta, variant: "b" },
-    step3_contact: {
-      ...a.step3_contact,
-      line_option: {
-        lead: "LINEで相談したい方は",
-        label: "LINEで続ける",
-        note: "ここまでの答えは引き継がれます。\nお名前と電話番号は、LINEに書いて送ってください。",
-        after_note: "LINEが開いたら、メッセージの最後に\nお名前と電話番号を書いて送信してください。\n担当者からご連絡します。",
-        after_label: "もう一度LINEを開く",
-      },
-    },
-  });
+  assert.deepEqual(a._meta, { experiment_id: id, variant: "a", scenario_version: "2027-01-05b" });
+  assert.equal(b.step3_contact.line_option, undefined);
+  assert.deepEqual(b, { ...a, _meta: { ...a._meta, variant: "b" } });
 });
 
 test("everyone gets the privacy note on the first screens and the contact step", async () => {
